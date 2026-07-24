@@ -1,6 +1,6 @@
 {
   "schema_version": 5,
-  "workflow_version": "2026.07.24.4",
+  "workflow_version": "2026.07.24.5",
   "target_language_policy": {
     "country_language_map_path": "/Users/saransuw/Desktop/Target country.md",
     "brief_country_field": "Target Country",
@@ -253,6 +253,12 @@
   "final_output": {
     "job_scoped_directory": true,
     "path_template": "output/{yyyymmdd}/{broker_or_topic}/{job_id}",
+    "lock_before_export": true,
+    "locked_dir_fact": "locked_final_output_dir",
+    "locked_filename_fact": "locked_final_webp_filename",
+    "duplicate_scan_glob": "output/{yyyymmdd}/*/{job_id}/{job_id}_cover.webp",
+    "duplicate_status": "DUPLICATE_FINAL_OUTPUT_BLOCKED",
+    "existing_locked_match_action": "REUSE_WITHOUT_EXPORT",
     "required_files": [
       "webp",
       "brief_img"

@@ -35,13 +35,14 @@ station when free.
 
 After complete `QC_PASS_READY_FOR_WEBP_EXPORT`:
 
-1. Export/verify final WebP files into the configured job-scoped output and place the matching Brief there.
-2. Record final paths/checksums/status and Bangkok finalization date; set `FINALIZING`.
-3. Move the recorded source package with `scripts/wcb_move_completed_prompts.py` and record its result.
-4. Create/archive the Markdown token report and record token facts. Token diagnosis never changes QC or completion routing.
-5. Clean exact working paths with `scripts/wcb_safe_cleanup.py`, then release only stations recorded as used and record cleanup/release facts.
-6. Set `FINAL_DONE`. The state command must create the canonical Thai human report; a missing report blocks completion.
-7. Terminal-clean remaining job-scoped PM/station files with `wcb_safe_cleanup.py --terminal-cleanup --job-card ...` only after the human report and token archive are verified. Preserve only the final WebP/Brief, completed source package, human report, and archived token report.
+1. Resolve and record `locked_final_output_dir` and `locked_final_webp_filename`, scan for duplicate existing final WebP paths, and block as `DUPLICATE_FINAL_OUTPUT_BLOCKED` before exporting if a non-locked path exists.
+2. Export/verify final WebP files only into the locked output path, or reuse the locked file if it already matches recorded facts; place the matching Brief there.
+3. Record final paths/checksums/status, Bangkok finalization date, token/cost facts, and any `pm_budget_exception`; set `FINALIZING`.
+4. Move the recorded source package with `scripts/wcb_move_completed_prompts.py` and record its result.
+5. Create/archive the Markdown token report and record token facts. Token diagnosis never changes QC or completion routing.
+6. Clean exact working paths with `scripts/wcb_safe_cleanup.py`, then release only stations recorded as used and record cleanup/release facts.
+7. Set `FINAL_DONE`. The state command must create the canonical Thai human report; a missing report blocks completion.
+8. Terminal-clean remaining job-scoped PM/station files with `wcb_safe_cleanup.py --terminal-cleanup --job-card ...` only after the human report and token archive are verified. Preserve only the final WebP/Brief, completed source package, human report, and archived token report.
 
 ## Boundaries
 
