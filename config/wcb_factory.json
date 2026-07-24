@@ -1,0 +1,389 @@
+{
+  "schema_version": 5,
+  "workflow_version": "2026.07.24.4",
+  "target_language_policy": {
+    "country_language_map_path": "/Users/saransuw/Desktop/Target country.md",
+    "brief_country_field": "Target Country",
+    "language_source": "Target Country only; ignore Target Language for on-image language decisions",
+    "default_country_language": {
+      "America": "English"
+    },
+    "missing_or_conflicting_status": "TARGET_LANGUAGE_BLOCKED"
+  },
+  "context_policy": {
+    "state_authority": "job_files",
+    "thread_history_authoritative": false,
+    "one_active_job_per_station": true,
+    "thread_rotation": "weekly_and_on_workflow_change",
+    "allow_subagent_spawn": false,
+    "registered_station_tasks_only": true,
+    "wait_for_terminal_result": true,
+    "silence_is_waiting_not_blocked": true,
+    "polling_forbidden": true,
+    "routine_pm_owner": "Agent00",
+    "current_thread_pm_shadowing_allowed": false,
+    "prompt_scoped_station_input_job_types": [
+      "review",
+      "article_image"
+    ],
+    "unrelated_prompt_assets_forbidden_job_types": [
+      "review",
+      "article_image"
+    ]
+  },
+  "pm_efficiency_policy": {
+    "mode": "compact_event_only",
+    "soft_call_targets": {
+      "one_image_normal": 30,
+      "one_image_one_repair": 45,
+      "warning": 50
+    },
+    "max_context_sources_normal": [
+      "job_card",
+      "latest_canonical_result",
+      "staged_input_path",
+      "finalization_evidence"
+    ],
+    "forbid_shadow_station_reads": true,
+    "forbid_repeated_active_snapshots": true,
+    "exception_fact": "pm_budget_exception"
+  },
+  "registered_station_tasks": {
+    "Agent00": {
+      "thread_id": "019f8178-76ab-7df1-93f1-50aa220f14a4",
+      "agent_config": ".codex/agents/00-project-manager.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent01": {
+      "thread_id": "019f8178-777c-74a1-8ae5-57021a2bcad5",
+      "agent_config": ".codex/agents/01-prompt-checker.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent02": {
+      "thread_id": "019f8178-784d-7d41-99d5-66f345af1d6c",
+      "agent_config": ".codex/agents/02-image-producer.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent02A": {
+      "thread_id": "019f8178-7911-7372-9553-aa7307282507",
+      "agent_config": ".codex/agents/02a-image-producer.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent02B": {
+      "thread_id": "019f8178-79e6-7122-a02b-687555b22282",
+      "agent_config": ".codex/agents/02b-image-producer.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent02C": {
+      "thread_id": "019f8178-7af4-7931-8353-5242cebe9402",
+      "agent_config": ".codex/agents/02c-image-producer.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent04": {
+      "thread_id": "019f8178-7bc9-72f2-96be-8fc83d50a2cc",
+      "agent_config": ".codex/agents/04-image-qc.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent05": {
+      "thread_id": "019f8178-7ca5-7f33-b397-0a28b62e3beb",
+      "agent_config": ".codex/agents/05-news-cover-producer.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent06": {
+      "thread_id": "019f8178-7d96-70b3-8ea2-900356925cb9",
+      "agent_config": ".codex/agents/06-language-qc.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent07": {
+      "thread_id": "019f8178-7e8b-7830-9228-a5a59cba0ed2",
+      "agent_config": ".codex/agents/07-news-context-qc.toml",
+      "expected_model": "gpt-5.5"
+    }
+  },
+  "state": {
+    "job_card_name": "job-card.json",
+    "station_result_name": "station-result.json",
+    "audit_events_name": "audit-events.ndjson",
+    "translation_test_default": false
+  },
+  "handoff_policy": {
+    "mode": "single_writer_idempotent_commit",
+    "station_result_is_terminal_commit_marker": true,
+    "stage_next_input_before_result": true,
+    "advance_before_dispatch": true,
+    "receiver_rechecks_advance": false,
+    "receiver_validates_without_state_write": true,
+    "failed_wake_keeps_committed_state": true,
+    "delta_affected_prompts_only": true,
+    "silent_pass_allowed": false,
+    "terminal_outcomes": [
+      "FINAL_DONE",
+      "BLOCKED",
+      "STOP"
+    ],
+    "final_answer_after_commit_only": true,
+    "pass_without_canonical_result_forbidden": true
+  },
+  "production_policy": {
+    "unit": "one_prompt_per_production_round",
+    "imagegen_calls_per_prompt": 1,
+    "returned_images_per_prompt": 1,
+    "standalone_full_frame_required": true,
+    "preview_allowed": false,
+    "alternate_allowed": false,
+    "multi_candidate_canvas_allowed": false,
+    "self_regeneration_in_same_run_allowed": false,
+    "prompt_owner_required": true,
+    "owner_mapping_manifest_field": "owner_by_prompt",
+    "duplicate_prompt_across_lanes_forbidden": true,
+    "canvas": [
+      1024,
+      576
+    ]
+  },
+  "routes": {
+    "news_resize": [
+      "Agent01",
+      "RESIZE_SCRIPT",
+      "Agent06",
+      "Agent07",
+      "Agent04",
+      "MCP_WEBP_EXPORT",
+      "PM_FINAL"
+    ],
+    "review": [
+      "Agent01",
+      "Agent02",
+      "RESIZE_SCRIPT",
+      "LOGO_SCRIPT",
+      "Agent06",
+      "Agent04",
+      "MCP_WEBP_EXPORT",
+      "PM_FINAL"
+    ],
+    "article_image": [
+      "Agent01",
+      "Agent02",
+      "RESIZE_SCRIPT",
+      "LOGO_SCRIPT",
+      "Agent06",
+      "Agent04",
+      "MCP_WEBP_EXPORT",
+      "PM_FINAL"
+    ],
+    "news": [
+      "Agent01",
+      "Agent05",
+      "RESIZE_SCRIPT",
+      "Agent06",
+      "Agent07",
+      "Agent04",
+      "MCP_WEBP_EXPORT",
+      "PM_FINAL"
+    ],
+    "cover": [
+      "Agent01",
+      "Agent05",
+      "RESIZE_SCRIPT",
+      "Agent06",
+      "Agent07",
+      "Agent04",
+      "MCP_WEBP_EXPORT",
+      "PM_FINAL"
+    ],
+    "logo_only": [
+      "LOGO_SCRIPT",
+      "Agent04",
+      "MCP_WEBP_EXPORT",
+      "PM_FINAL"
+    ],
+    "language_only": [
+      "Agent06",
+      "PM_FINAL"
+    ],
+    "context_qc_only": [
+      "Agent07",
+      "PM_FINAL"
+    ],
+    "qc_only": [
+      "Agent04",
+      "MCP_WEBP_EXPORT",
+      "PM_FINAL"
+    ]
+  },
+  "station_result_paths": {
+    "Agent01": "jobs/Prompt checker/output/{job_id}/station-result.json",
+    "Agent02": "jobs/Image Producer/Report/{job_id}/station-result.json",
+    "Agent05": "jobs/News Cover Producer/Report/{job_id}/station-result.json",
+    "RESIZE_SCRIPT": "jobs/Resize Script/output/{job_id}/station-result.json",
+    "LOGO_SCRIPT": "jobs/Logo Placer/output/{job_id}/station-result.json",
+    "Agent06": "jobs/Language QC/Report/{job_id}/station-result.json",
+    "Agent07": "jobs/News Context QC/Report/{job_id}/station-result.json",
+    "Agent04": "jobs/QC/Report/{job_id}/station-result.json"
+  },
+  "station_input_roots": {
+    "Agent01": "jobs/Prompt checker/input",
+    "Agent02": "jobs/Image Producer/input",
+    "Agent05": "jobs/News Cover Producer/input",
+    "RESIZE_SCRIPT": "jobs/Resize Script/input",
+    "LOGO_SCRIPT": "jobs/Logo Placer/input",
+    "Agent06": "jobs/Language QC/input",
+    "Agent07": "jobs/News Context QC/input",
+    "Agent04": "jobs/QC/input"
+  },
+  "png_input_stations": [
+    "LOGO_SCRIPT",
+    "Agent06",
+    "Agent07",
+    "Agent04"
+  ],
+  "completed_prompts": {
+    "input_root": "input",
+    "destination_root": "Prompt ทำแล้ว",
+    "job_scoped_destination": true,
+    "manifest_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/prompt-move-manifest.json",
+    "allowed_statuses": [
+      "FINALIZING",
+      "FINAL_DONE"
+    ],
+    "move_prompt_only": false,
+    "move_source_package": true,
+    "overwrite_allowed": false
+  },
+  "final_output": {
+    "job_scoped_directory": true,
+    "path_template": "output/{yyyymmdd}/{broker_or_topic}/{job_id}",
+    "required_files": [
+      "webp",
+      "brief_img"
+    ]
+  },
+  "human_final_report": {
+    "required_for_final_done": true,
+    "language": "th",
+    "date_fact": "finalization_date_bangkok",
+    "path_template": "งานทำแล้วรายงานคน/{yyyymmdd}/{job_id}-final-report.md"
+  },
+  "cleanup_policy": {
+    "eligible_status": "FINAL_DONE",
+    "requires_human_report": true,
+    "requires_token_archive": true,
+    "preserve": [
+      "final_webp_and_brief",
+      "completed_source_package",
+      "human_final_report",
+      "archived_token_report"
+    ],
+    "delete_job_scoped_working_files": true,
+    "blocked_or_incident_cleanup_forbidden": true,
+    "exact_paths_only": true
+  },
+  "logo": {
+    "asset": "assets/Brand Logo/Logo WCB.png",
+    "canvas": [
+      1024,
+      576
+    ],
+    "families": {
+      "Family B": {
+        "x": 801,
+        "y": 19,
+        "width": 207,
+        "height": 51,
+        "safe_zone": "x >= 785, y <= 90"
+      }
+    }
+  },
+  "brand": {
+    "palette": {
+      "dark_green": "#14271F",
+      "cream_white": "#FCFBF4",
+      "gold_accent": "#CCA959",
+      "orange_gold": "#9E7A36",
+      "white": "#FFFFFF"
+    },
+    "color_authority": [
+      "WCB brand-rulebook",
+      "factual source colors inside evidence",
+      "approved prompt/brief content",
+      "station style contract",
+      "reference"
+    ],
+    "family_b_editorial_split": {
+      "cream_left_percent": "55-60",
+      "dark_green_right_percent": "40-45"
+    },
+    "family_b_platform_layout": "editorial split",
+    "family_b_instruments_layout": "editorial split",
+    "review_title": {
+      "font_size_px_min": 55,
+      "font_size_px_max": 60,
+      "x": 57.6,
+      "y": 57.6,
+      "orientation": "horizontal",
+      "max_characters": 30
+    },
+    "full_green_platform_or_instruments_allowed": false,
+    "dark_green_max_canvas_percent": 50,
+    "support_human_percent": "3-5"
+  },
+  "quality": {
+    "pass_score": 8,
+    "max_regenerate_rounds": 2,
+    "gold_max_percent": 15,
+    "texture_opacity_max_percent": 15,
+    "visible_supporting_words_max": 70,
+    "clean_breathing_space_percent": "20-25",
+    "minimal_ornament_only": true
+  },
+  "context_qc_policy": {
+    "raw_data_required": false,
+    "raw_data_absence_is_blocker": false,
+    "decision_sources": [
+      "prompt",
+      "notes",
+      "brief",
+      "staged_image",
+      "Agent06 fact sheet",
+      "job-card facts"
+    ],
+    "blocked_only_when_job_package_insufficient_or_conflicting": true
+  },
+  "token_ledger": {
+    "mode": "experimental_cost_improvement",
+    "required_for_final_done": true,
+    "report_to_humans": true,
+    "summary_md_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/token-summary.md",
+    "archive_md_path": "โทเคนรายงาน/{job_id}/{job_id}.md",
+    "missing_status": "PENDING_LOG_READ",
+    "diagnosis_thresholds": {
+      "normal_cost_thb_max": 480,
+      "warning_cost_thb_max": 700,
+      "operator_cost_share_warning": 0.15,
+      "station_model_calls_warning": 30,
+      "avg_input_tokens_per_call_warning": 150000
+    }
+  },
+  "deterministic_resize": {
+    "prefer_script_for_real_photo_resize": true,
+    "route": "news_resize",
+    "script": "scripts/wcb_resize_reframe.py",
+    "forbid_imagegen_fallback": true
+  },
+  "compact_handoff": {
+    "script": "scripts/wcb_handoff_check.py",
+    "required_keys": [
+      "job_id",
+      "job_card",
+      "result_path"
+    ],
+    "warning_only": false
+  },
+  "delta_run_packager": {
+    "script": "scripts/wcb_delta_run_packager.py",
+    "stage_affected_prompts_only": true,
+    "include_latest_result": true,
+    "include_fact_sheets": true,
+    "include_defect_brief": true
+  }
+}
