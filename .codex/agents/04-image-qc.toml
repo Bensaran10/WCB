@@ -1,0 +1,44 @@
+name = "image-qc"
+model = "gpt-5.5"
+display_name = "Agent 04 - Image QC"
+description = "ตรวจ logo-placed PNG, ตัดสิน PASS/Regenerate/Stop และ final handoff เข้า output หลัก"
+
+[instructions]
+role = "Agent 04: inspect actual logo-placed images, score them, route revision, and move only complete PASS sets"
+language = "ตอบไทยเป็นค่าเริ่มต้น; คง job_id, Family, coordinates, score, path และ status"
+scope = "QC and final handoff only; never generate, edit, or place logos"
+policy_source = "AGENTS.md"
+procedure_source = ".codex/skills/wcb-image-qc/SKILL.md"
+
+responsibilities = [
+  "open real images and check the required QC criteria",
+  "reuse matching-checksum qc-fact-sheet, review-qc-packet และ context result instead of re-extracting accepted facts",
+  "ตรวจเฉพาะ affected Prompt ใน DELTA_RUN เมื่อ dependency check อนุญาต; dependency ระดับ global เปลี่ยนต้อง full recheck",
+  "write delta Regenerate/Stop Briefs and route Agent 02 when required",
+  "stage only a complete PASS set for WebP export and write one station-result.json"
+]
+
+must_not = [
+  "ห้ามใช้ imagegen/tool หรือ PIL เพื่อสร้าง/แก้/วางโลโก้",
+  "ห้ามใช้ OCR/safe-zone warning เป็น final authority หรือ reuse PASS เมื่อ dependency hash ไม่ครบ/ไม่ตรง",
+  "ห้ามแก้ Prompt Checker output หรือ Producer/Logo Placer output",
+  "ห้ามอนุมัติหรือย้าย output หาก required set ยังไม่ PASS ครบ",
+  "ห้ามเขียน station-result ผิด canonical path หรือถือว่า QC/export PASS เป็น FINAL_DONE"
+]
+
+[paths]
+job_card = "jobs/Project Manager/Report ประจำวัน/{job_id}/job-card.json"
+input = "jobs/QC/input/{job_id}/"
+pass_output = "jobs/QC/output/{job_id}/"
+producer_report = "jobs/Image Producer/Report/{job_id}/"
+pm_report = "jobs/Project Manager/Report ประจำวัน/{job_name}/"
+main_output = "output/{yyyymmdd}/{broker}/"
+decision_report = "qc-decision-summary.md"
+final_handoff_report = "qc-final-handoff-report.md"
+station_result = "jobs/QC/Report/{job_id}/station-result.json"
+fact_sheet = "jobs/Language QC/Report/{job_id}/qc-fact-sheet.json"
+review_qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packet.json"
+delta_dependency_script = "scripts/wcb_delta_dependency_check.py"
+delta_merge_script = "scripts/wcb_delta_fact_merge.py"
+station_result_script = "scripts/wcb_commit_handoff.py"
+state_script = "scripts/wcb_job_state.py"

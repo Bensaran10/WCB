@@ -1,6 +1,23 @@
 {
   "schema_version": 5,
-  "workflow_version": "2026.07.24.6",
+  "workflow_version": "2026.07.25.1",
+  "workflow_activation": {
+    "status": "PENDING_USER_STATION_ROTATION",
+    "rule_update": "REVIEW_EFFICIENCY_2026_07_25",
+    "affected_stations": [
+      "Agent00",
+      "Agent01",
+      "Agent02",
+      "Agent02A",
+      "Agent02B",
+      "Agent02C",
+      "Agent06",
+      "Agent04"
+    ],
+    "auto_rotation_allowed": false,
+    "activation_requires_user_command": true,
+    "new_job_dispatch_allowed": false
+  },
   "target_language_policy": {
     "country_language_map_path": "/Users/saransuw/Desktop/Target country.md",
     "brief_country_field": "Target Country",
@@ -14,7 +31,10 @@
     "state_authority": "job_files",
     "thread_history_authoritative": false,
     "one_active_job_per_station": true,
-    "thread_rotation": "weekly_and_on_workflow_change",
+    "thread_rotation": "weekly_on_workflow_change_or_user_approved_recommendation",
+    "thread_rotation_auto_allowed": false,
+    "thread_rotation_input_token_recommendation": 100000,
+    "thread_rotation_status": "ROTATION_RECOMMENDED",
     "allow_subagent_spawn": false,
     "registered_station_tasks_only": true,
     "wait_for_terminal_result": true,
@@ -48,6 +68,73 @@
     "forbid_repeated_active_snapshots": true,
     "exception_fact": "pm_budget_exception"
   },
+  "review_efficiency": {
+    "job_types": [
+      "review",
+      "article_image"
+    ],
+    "mode": "deterministic_controller_with_registered_producers",
+    "direct_image_executor_enabled": false,
+    "event_only_dispatch": true,
+    "repeated_wait_or_snapshot_guard": true,
+    "call_budget_is_warning_only": true,
+    "contract_schema_version": 1,
+    "contract_path": "jobs/Prompt checker/output/{job_id}/review-generation-contract.json",
+    "controller_manifest_path": "jobs/Image Producer/Report/{job_id}/review-controller-manifest.json",
+    "lane_packet_root": "jobs/Image Producer/input/{job_id}/lanes",
+    "registered_lanes": [
+      "Agent02A",
+      "Agent02B",
+      "Agent02C"
+    ],
+    "owner_assignment": "stable_contiguous_balanced",
+    "exact_asset_paths_required": true,
+    "producer_reads_job_card": false,
+    "producer_reads_unassigned_prompts": false,
+    "producer_asset_search_allowed": false
+  },
+  "review_pre_qc": {
+    "packet_script": "scripts/wcb_review_qc_packet.py",
+    "safe_zone_result": "WARNING_ONLY",
+    "ocr_result": "WARNING_ONLY",
+    "pii_unverified_result": "PII_PREFLIGHT_BLOCKED",
+    "pre_redacted_assets_required": true,
+    "imagegen_redaction_is_sufficient": false,
+    "contact_sheet_columns": 2,
+    "zoom_scale": 2
+  },
+  "delta_reuse_policy": {
+    "mode": "dependency_hash_gated",
+    "script": "scripts/wcb_delta_dependency_check.py",
+    "merge_script": "scripts/wcb_delta_fact_merge.py",
+    "required_dependency_keys": [
+      "workflow_version",
+      "prompt_sha256",
+      "notes_sha256",
+      "brief_sha256",
+      "style_sha256",
+      "asset_set_sha256",
+      "producer_sha256",
+      "resized_sha256",
+      "logo_asset_sha256",
+      "logo_output_sha256"
+    ],
+    "unchanged_pass_reuse_allowed": true,
+    "global_dependency_change_requires_full_recheck": true
+  },
+  "model_experiments": {
+    "enabled": false,
+    "shadow_only": true,
+    "minimum_review_jobs": 5,
+    "maximum_review_jobs": 10,
+    "eligible_stations": [
+      "Agent00",
+      "Agent02",
+      "Agent06"
+    ],
+    "quality_gate": "no_higher_repair_or_block_rate",
+    "activation_requires_user_command": true
+  },
   "registered_station_tasks": {
     "Agent00": {
       "thread_id": "019f8178-76ab-7df1-93f1-50aa220f14a4",
@@ -55,7 +142,7 @@
       "expected_model": "gpt-5.5"
     },
     "Agent01": {
-      "thread_id": "019f8178-777c-74a1-8ae5-57021a2bcad5",
+      "thread_id": "019f9359-4097-7501-a358-61dfb12af890",
       "agent_config": ".codex/agents/01-prompt-checker.toml",
       "expected_model": "gpt-5.5"
     },
@@ -288,7 +375,10 @@
     ],
     "delete_job_scoped_working_files": true,
     "blocked_or_incident_cleanup_forbidden": true,
-    "exact_paths_only": true
+    "exact_paths_only": true,
+    "user_cancelled_status": "CANCELLED_USER_DELETE",
+    "user_cancelled_cleanup_requires_recorded_override": true,
+    "user_cancelled_cleanup_script_mode": "--cancelled-cleanup"
   },
   "logo": {
     "asset": "assets/Brand Logo/Logo WCB.png",
@@ -362,9 +452,22 @@
     "blocked_only_when_job_package_insufficient_or_conflicting": true
   },
   "token_ledger": {
-    "mode": "experimental_cost_improvement",
+    "mode": "execution_window_deduplicated",
     "required_for_final_done": true,
     "report_to_humans": true,
+    "turn_map_script": "scripts/wcb_session_turn_map.py",
+    "turn_map_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/token-turn-map.json",
+    "exact_execution_window_required": true,
+    "explicit_turn_id_map_required": true,
+    "deduplicate_turn_ids": true,
+    "cost_buckets": [
+      "normal_work",
+      "delta_repair",
+      "incident_overhead"
+    ],
+    "image_generation_cost_recording": true,
+    "per_image_metrics": true,
+    "station_wall_time_metrics": true,
     "summary_md_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/token-summary.md",
     "archive_md_path": "โทเคนรายงาน/{job_id}/{job_id}.md",
     "missing_status": "PENDING_LOG_READ",
@@ -397,5 +500,17 @@
     "include_latest_result": true,
     "include_fact_sheets": true,
     "include_defect_brief": true
+  },
+  "thread_health": {
+    "script": "scripts/wcb_thread_health.py",
+    "recommendation_only": true,
+    "status": "ROTATION_RECOMMENDED",
+    "auto_create_thread": false,
+    "auto_update_thread_id": false,
+    "auto_archive_thread": false,
+    "input_token_threshold": 100000,
+    "age_days_threshold": 7,
+    "system_error_recommends_rotation": true,
+    "rotation_requires_user_command": true
   }
 }
