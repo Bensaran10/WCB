@@ -2,7 +2,7 @@
   "schema_version": 5,
   "workflow_version": "2026.07.25.1",
   "workflow_activation": {
-    "status": "PENDING_USER_STATION_ROTATION",
+    "status": "ACTIVE",
     "rule_update": "REVIEW_EFFICIENCY_2026_07_25",
     "affected_stations": [
       "Agent00",
@@ -16,7 +16,20 @@
     ],
     "auto_rotation_allowed": false,
     "activation_requires_user_command": true,
-    "new_job_dispatch_allowed": false
+    "new_job_dispatch_allowed": true,
+    "last_rotation": {
+      "completed_at_bangkok": "2026-07-25T11:10:36+07:00",
+      "trigger": "EXPLICIT_USER_COMMAND",
+      "scope": "ALL_REGISTERED_PIPELINE_STATIONS",
+      "new_thread_count": 10,
+      "old_thread_archive_count": 14,
+      "rule_update_status": "APPLIED_ONCE_TO_NEW_THREADS",
+      "model_preflight_status": "PASS",
+      "expected_model": "gpt-5.5",
+      "created_thread_model": "gpt-5.6-sol",
+      "registered_thread_model": "gpt-5.5",
+      "next_action": "NONE"
+    }
   },
   "target_language_policy": {
     "country_language_map_path": "/Users/saransuw/Desktop/Target country.md",
@@ -137,52 +150,52 @@
   },
   "registered_station_tasks": {
     "Agent00": {
-      "thread_id": "019f8178-76ab-7df1-93f1-50aa220f14a4",
+      "thread_id": "019f9776-1878-71e0-bdb6-73ea61ab56d0",
       "agent_config": ".codex/agents/00-project-manager.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent01": {
-      "thread_id": "019f9359-4097-7501-a358-61dfb12af890",
+      "thread_id": "019f9776-1716-7d11-8d99-0be78f3a94da",
       "agent_config": ".codex/agents/01-prompt-checker.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02": {
-      "thread_id": "019f8178-784d-7d41-99d5-66f345af1d6c",
+      "thread_id": "019f9776-19ce-7252-9ea9-714da9d542a1",
       "agent_config": ".codex/agents/02-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02A": {
-      "thread_id": "019f8178-7911-7372-9553-aa7307282507",
+      "thread_id": "019f9776-1b06-7570-8c6b-27b5ce784608",
       "agent_config": ".codex/agents/02a-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02B": {
-      "thread_id": "019f8178-79e6-7122-a02b-687555b22282",
+      "thread_id": "019f9776-1c45-7942-a3e1-3f66aed40894",
       "agent_config": ".codex/agents/02b-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02C": {
-      "thread_id": "019f8178-7af4-7931-8353-5242cebe9402",
+      "thread_id": "019f9776-1da0-72e0-98dd-888d7cf6a33f",
       "agent_config": ".codex/agents/02c-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent04": {
-      "thread_id": "019f8178-7bc9-72f2-96be-8fc83d50a2cc",
+      "thread_id": "019f9776-1ef0-72a0-9f7d-91ed43310819",
       "agent_config": ".codex/agents/04-image-qc.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent05": {
-      "thread_id": "019f8178-7ca5-7f33-b397-0a28b62e3beb",
+      "thread_id": "019f9776-2024-7551-87bd-e6b060809621",
       "agent_config": ".codex/agents/05-news-cover-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent06": {
-      "thread_id": "019f8178-7d96-70b3-8ea2-900356925cb9",
+      "thread_id": "019f9776-217e-7d01-b51f-0caa0f34c763",
       "agent_config": ".codex/agents/06-language-qc.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent07": {
-      "thread_id": "019f8178-7e8b-7830-9228-a5a59cba0ed2",
+      "thread_id": "019f9776-22f6-7b20-975d-0b1b1f749bfa",
       "agent_config": ".codex/agents/07-news-context-qc.toml",
       "expected_model": "gpt-5.5"
     }

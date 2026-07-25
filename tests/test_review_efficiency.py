@@ -635,14 +635,20 @@ class ReviewEfficiencyTests(unittest.TestCase):
 
     def test_pending_activation_blocks_new_dispatch_and_news_route_is_unchanged(self) -> None:
         config = json.loads((REPO / "config/wcb_factory.json").read_text(encoding="utf-8"))
-        result = run_script(
-            "wcb_station_model_preflight.py",
-            "--config",
-            str(REPO / "config/wcb_factory.json"),
-            "--job-type",
-            "review",
-            expected=1,
-        )
+        pending_config = copy.deepcopy(config)
+        pending_config["workflow_activation"]["status"] = "PENDING_USER_STATION_ROTATION"
+        pending_config["workflow_activation"]["new_job_dispatch_allowed"] = False
+        with tempfile.TemporaryDirectory() as temp_dir:
+            pending_config_path = Path(temp_dir) / "pending-config.json"
+            write_json(pending_config_path, pending_config)
+            result = run_script(
+                "wcb_station_model_preflight.py",
+                "--config",
+                str(pending_config_path),
+                "--job-type",
+                "review",
+                expected=1,
+            )
         self.assertEqual(json.loads(result.stdout)["status"], "WORKFLOW_ACTIVATION_BLOCKED")
         self.assertEqual(
             config["routes"]["news"],
