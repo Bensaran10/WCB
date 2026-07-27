@@ -1,12 +1,11 @@
 {
-  "schema_version": 6,
-  "workflow_version": "2026.07.27.3",
+  "schema_version": 7,
+  "workflow_version": "2026.07.27.8",
   "workflow_activation": {
-    "status": "PENDING_RULE_SYNC",
-    "rule_update": "REVIEW_RELIABILITY_AND_BRIEF_CONTRACT_2026_07_27",
+    "status": "PENDING_USER_STATION_ROTATION",
+    "rule_update": "OUTPUT_RUN_DATE_AND_PARTIAL_STOP_DELIVERY_2026_07_27",
     "affected_stations": [
       "Agent00",
-      "Agent01",
       "Agent02",
       "Agent02A",
       "Agent02B",
@@ -17,6 +16,24 @@
     "auto_rotation_allowed": false,
     "activation_requires_user_command": true,
     "new_job_dispatch_allowed": false,
+    "pending_action": "RULE_SYNC_HEALTHY_AFFECTED_STATIONS; USER_ROTATE_OVER_THRESHOLD_AFFECTED_STATIONS; THEN_USER_ACTIVATE",
+    "pending_rule_update": "OUTPUT_RUN_DATE_AND_PARTIAL_STOP_DELIVERY_2026_07_27",
+    "rule_synced_stations": [
+      "Agent00",
+      "Agent02B"
+    ],
+    "rule_sync_progress": {
+      "status": "PENDING_RULE_SYNC_AFTER_USER_RULE_UPDATE",
+      "confirmed_at_bangkok": "2026-07-27T13:23:00+07:00",
+      "confirmation": "USER_RULE_RECORDED_OUTPUT_RUN_DATE_AND_PARTIAL_STOP_DELIVERY_2026_07_27"
+    },
+    "pending_user_rotation_stations": [
+      "Agent02",
+      "Agent02A",
+      "Agent02C",
+      "Agent04",
+      "Agent06"
+    ],
     "last_rotation": {
       "completed_at_bangkok": "2026-07-25T11:10:36+07:00",
       "trigger": "EXPLICIT_USER_COMMAND",
@@ -31,13 +48,13 @@
       "next_action": "NONE"
     },
     "last_rule_sync": {
-      "completed_at_bangkok": null,
+      "completed_at_bangkok": "2026-07-27T09:26:44+07:00",
       "trigger": "EXPLICIT_USER_RULE_UPDATE",
       "affected_station_count": 8,
       "new_threads_created_then_archived": 0,
-      "existing_threads_rule_update_status": "PENDING_REVIEW_RELIABILITY_AND_BRIEF_CONTRACT_SYNC",
-      "model_preflight_status": "PENDING",
-      "next_action": "USER_COMMAND_RULE_SYNC_AFFECTED_STATIONS"
+      "existing_threads_rule_update_status": "RULE_SYNCED_REVIEW_RELIABILITY_BRIEF_AND_AI_SLOP_2026_07_27",
+      "model_preflight_status": "PASS",
+      "next_action": "NONE"
     }
   },
   "target_language_policy": {
@@ -197,8 +214,13 @@
     "forbidden_visible_separators_unless_source_required": [
       "+",
       ";",
-      ":"
+      ":",
+      "·",
+      "-",
+      "–",
+      "—"
     ],
+    "separator_scope": "connector use only; preserve source-required punctuation, minus signs, hyphens inside names/codes, and exact approved wording",
     "preferred_replacements": [
       "natural connector words",
       "spacing",
@@ -214,12 +236,37 @@
   "review_pre_qc": {
     "packet_script": "scripts/wcb_review_qc_packet.py",
     "safe_zone_result": "WARNING_ONLY",
+    "safe_zone_coordinate_system": "fixed_pixels_on_1024x576_after_resize",
     "ocr_result": "WARNING_ONLY",
     "pii_unverified_result": "WATCH_ONLY",
     "pre_redacted_assets_required": false,
     "imagegen_redaction_is_sufficient": false,
     "contact_sheet_columns": 2,
-    "zoom_scale": 2
+    "zoom_scale": 2,
+    "safe_zone_triage": {
+      "enabled": true,
+      "script": "scripts/wcb_safe_zone_triage.py",
+      "trigger_warnings": [
+        "SAFE_ZONE_HIGH_VISUAL_VARIANCE",
+        "SAFE_ZONE_HIGH_EDGE_DENSITY"
+      ],
+      "automatic_fail": false,
+      "authority": "Agent04",
+      "inspect_full_frame": true,
+      "inspect_safe_zone_crop": true,
+      "request_path": "jobs/QC/Report/{job_id}/safe-zone-triage-request.json",
+      "result_path": "jobs/QC/Report/{job_id}/safe-zone-triage-result.json",
+      "clearance_is_checksum_bound": true
+    }
+  },
+  "language_qc_checkpoint": {
+    "enabled": true,
+    "script": "scripts/wcb_language_qc_checkpoint.py",
+    "path": "jobs/Language QC/Report/{job_id}/language-qc-checkpoint.json",
+    "record_after_each_prompt": true,
+    "recovery_reuses_pass_only": true,
+    "checksum_and_dependency_gated": true,
+    "delta_expected_prompts_only": true
   },
   "delta_reuse_policy": {
     "mode": "dependency_hash_gated",
@@ -353,7 +400,14 @@
     "max_repair_rounds_source": "quality.max_regenerate_rounds",
     "token_or_call_budget_may_reduce_quota": false,
     "stop_only_after_failed_generation_round": 2,
-    "state_fact": "repair_quota_by_prompt"
+    "state_fact": "repair_quota_by_prompt",
+    "review_rejecting_stations": [
+      "Agent06",
+      "Agent04"
+    ],
+    "record_before_delta_handoff": true,
+    "delta_packager_requires_authorized_round": true,
+    "generation_round_source": "review-qc-packet.items.{prompt}.generation_round"
   },
   "routes": {
     "news_resize": [
@@ -467,6 +521,8 @@
   "final_output": {
     "job_scoped_directory": true,
     "path_template": "output/{yyyymmdd}/{broker_or_topic}/{job_id}",
+    "yyyymmdd_source": "bangkok_user_run_or_export_date",
+    "article_or_source_date_allowed_for_output_folder": false,
     "lock_before_export": true,
     "locked_dir_fact": "locked_final_output_dir",
     "locked_filename_fact": "locked_final_webp_filename",
@@ -485,6 +541,19 @@
       "webp",
       "brief_img"
     ]
+  },
+  "partial_stop_delivery": {
+    "enabled": true,
+    "trigger": "review_or_article_image_stop_after_failed_repair_round_2",
+    "export_scope": "latest_canonical_done_prompts_only",
+    "copy_stop_brief_to_output": true,
+    "copy_brief_to_output": true,
+    "webp_export_status": "PARTIAL_STOP_DELIVERY",
+    "partial_delivery_status": "PASS",
+    "job_state_remains": "STOP",
+    "counts_as_final_done": false,
+    "move_source_package": false,
+    "terminal_cleanup_allowed": false
   },
   "human_final_report": {
     "required_for_final_done": true,
@@ -610,6 +679,12 @@
     "image_generation_cost_recording": true,
     "per_image_metrics": true,
     "station_wall_time_metrics": true,
+    "timing_report_required": true,
+    "timing_script": "scripts/wcb_job_timing.py",
+    "timing_script_records_job_facts": true,
+    "system_error_event_script": "scripts/wcb_system_error_event.py",
+    "timing_json_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/timing-summary.json",
+    "critical_path_elapsed_separate_from_station_active_time": true,
     "summary_md_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/token-summary.md",
     "archive_md_path": "โทเคนรายงาน/{job_id}/{job_id}.md",
     "missing_status": "PENDING_LOG_READ",
@@ -620,6 +695,19 @@
       "station_model_calls_warning": 30,
       "avg_input_tokens_per_call_warning": 150000
     }
+  },
+  "latency_diagnostics": {
+    "authority": "WARNING_ONLY",
+    "blocks_workflow": false,
+    "job_elapsed_warning_minutes": {
+      "review": 75,
+      "article_image": 75
+    },
+    "repair_cycle_warning_minutes": 20,
+    "system_error_recovery_warning_minutes": 5,
+    "report_bottleneck_station": true,
+    "report_repair_cycles": true,
+    "report_system_error_elapsed": true
   },
   "run_group_accounting": {
     "required": true,

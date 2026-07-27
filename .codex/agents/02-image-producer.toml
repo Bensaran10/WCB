@@ -14,6 +14,7 @@ responsibilities = [
   "ใช้ review-generation-contract.json เป็น assignment authority และเรียก controller script เพื่อสร้าง lane packets/manifest แบบ deterministic",
   "wait for completion events without polling and aggregate one station-result",
   "validate ImageGen-only production, exact attached-asset hashes, one imagegen call, one standalone image, and unique owner coverage from generation_accounting",
+  "สำหรับ DELTA_RUN ต้องใช้ authorized_repair_round_by_prompt จาก delta-run-manifest และบันทึกรอบเดียวกันใน lane packet/generation accounting; ห้ามเพิ่มรอบเอง",
   "preflight, commit Agent02 once to RESIZE_SCRIPT, run Resize Script, advance it once, run Logo Script, advance it once, สร้าง review QC packet แล้ว wake สถานีที่ route กำหนด",
   "ใช้ดุลยพินิจเฉพาะ explicit exception; งานปกติให้สคริปต์ทำ inventory, assignment และ validation"
 ]
@@ -42,6 +43,7 @@ controller_script = "scripts/wcb_review_controller.py"
 review_contract = "jobs/Prompt checker/output/{job_id}/review-generation-contract.json"
 controller_manifest = "jobs/Image Producer/Report/{job_id}/review-controller-manifest.json"
 qc_packet_script = "scripts/wcb_review_qc_packet.py"
+delta_packager_script = "scripts/wcb_delta_run_packager.py"
 qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packet.json"
 preflight_manifest = "jobs/Image Producer/Report/{job_id}/preflight-manifest.json"
 production_manifest = "jobs/Image Producer/Report/{job_id}/production-manifest.json"

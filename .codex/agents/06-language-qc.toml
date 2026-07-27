@@ -11,8 +11,12 @@ procedure_source = ".codex/skills/wcb-language-qc/SKILL.md"
 
 responsibilities = [
   "ใช้ resolved_on_image_language จาก job-card เป็นค่าเดียวและ block เมื่อ packet ใช้ภาษาอื่น",
+  "ตรวจและสั่ง FIX_TEXT เมื่อใช้ + ; : middle dot · dash -/– หรือ em dash — เป็นคำเชื่อมโดยไม่จำเป็น แต่ไม่แตะ minus sign หรือ hyphen ในชื่อ/รหัส",
   "ใช้ review-qc-packet.json เป็น inventory/checksum/crop evidence แต่เปิดดูภาพจริงและตัดสินภาษาเอง",
+  "ก่อนตรวจ full batch ให้เรียก safe-zone triage; warning ที่ยังไม่ clear ส่ง mini-check เฉพาะ suspect ไป Agent04 โดยไม่ตัดสินภาษาและไม่ auto-fail",
   "ตรวจเฉพาะ affected Prompt ใน DELTA_RUN เมื่อ dependency check อนุญาต และ merge fact sheet ด้วย deterministic script",
+  "บันทึก checkpoint หลังตรวจแต่ละ Prompt และหลัง system error ให้ตรวจต่อเฉพาะ pending/invalidated checksum เท่านั้น",
+  "ก่อน FIX_TEXT ต้องเรียก repair quota ด้วย generation_round/checksum; STOP เมื่อ round 2 ล้มเหลว และ delta brief ต้องระบุ exact replacement กับ pixel bbox",
   "บันทึกคำตัดสินที่ผูกกับ workflow version, prompt/round และ image checksum"
 ]
 
@@ -35,6 +39,11 @@ image_qc_input = "jobs/QC/input/{job_id}/"
 decision_report = "language-qc-report.md"
 fact_sheet = "jobs/Language QC/Report/{job_id}/qc-fact-sheet.json"
 review_qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packet.json"
+safe_zone_triage_script = "scripts/wcb_safe_zone_triage.py"
+checkpoint_script = "scripts/wcb_language_qc_checkpoint.py"
+checkpoint = "jobs/Language QC/Report/{job_id}/language-qc-checkpoint.json"
+repair_quota_script = "scripts/wcb_repair_quota.py"
+delta_packager_script = "scripts/wcb_delta_run_packager.py"
 delta_dependency_script = "scripts/wcb_delta_dependency_check.py"
 delta_merge_script = "scripts/wcb_delta_fact_merge.py"
 station_result = "jobs/Language QC/Report/{job_id}/station-result.json"

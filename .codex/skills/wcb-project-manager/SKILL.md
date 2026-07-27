@@ -34,6 +34,10 @@ station when free.
 - Handle only explicit blocker/STOP, regeneration exceptions, user correction, QC export readiness, or finalization.
 - Trust canonical job state and latest result, never thread history. A rule-version mismatch requires a fresh affected station context and explicit migration if the job is already active.
 - Quiet or slow work remains `WAITING`. A failed stage/commit/wake is `HANDOFF_BLOCKED` with the exact operation/path.
+- When a station emits a system-error event, immediately call
+  `scripts/wcb_system_error_event.py start` with a stable event ID. Call
+  `recover` only when the same station/job is usable again. Do not estimate a
+  missing start, recovery, or duration.
 - If PM exceeds the configured compact-call target, record
   `pm_budget_exception` and continue valid work. The target is a warning, not a
   blocker; repeated polling/snapshots are still forbidden.
@@ -55,20 +59,27 @@ After complete `QC_PASS_READY_FOR_WEBP_EXPORT`:
    Brief there.
 5. Record final paths/checksums/status, Bangkok finalization date, token/cost facts, and any `pm_budget_exception`; set `FINALIZING`.
 6. Move the recorded source package with `scripts/wcb_move_completed_prompts.py` and record its result.
-7. Run `scripts/wcb_session_turn_map.py` with the exact job start/end
-   timestamps and session map, retain its auditable JSON, then feed its explicit
-   turn/bucket maps to `scripts/wcb_session_token_ledger.py`. Deduplicate copied
+7. Run `scripts/wcb_job_timing.py --record-job-facts` with the exact job start/end window,
+   canonical audit events, job card, and config. Record its JSON path/status,
+   user elapsed seconds, per-station critical-path elapsed, repair cycles,
+   system-error facts, and bottleneck in the job card. Soft timing warnings
+   never change QC routing.
+8. Run `scripts/wcb_session_turn_map.py` with the same exact timestamps
+   and session map, retain its auditable JSON, then feed its explicit
+   turn/bucket maps plus the timing JSON to
+   `scripts/wcb_session_token_ledger.py`. Deduplicate copied
    turn IDs, label `normal_work`, `delta_repair`, or `incident_overhead`, record
-   imagegen cost only when actual billing data exists, and include station wall
-   time plus per-image metrics. Token diagnosis never changes QC or completion
-   routing.
-8. Roll up every explicit token-summary JSON sharing `run_group_id` with
+   imagegen cost only when actual billing data exists, and keep summed station
+   active time separate from user elapsed time. Token diagnosis never changes
+   QC or completion routing.
+9. Roll up every explicit token-summary JSON sharing `run_group_id` with
    `scripts/wcb_run_group_token_rollup.py`; record PASS plus the Markdown and
-   JSON rollup paths and known total group cost in the job card.
-9. For a test job, set `TEST_DELIVERED_PENDING_USER_REVIEW`, release stations,
+   JSON rollup paths, known total group cost, elapsed/repair/system-error
+   metrics in the job card.
+10. For a test job, set `TEST_DELIVERED_PENDING_USER_REVIEW`, release stations,
     and retain audit evidence. Continue cleanup/finalization only after the job
     card records `user_test_acceptance: true`.
-10. Clean exact non-PM working paths with
+11. Clean exact non-PM working paths with
     `scripts/wcb_safe_cleanup.py --job-card ...`, record the cleanup result,
     then set `FINAL_DONE` so the canonical Thai report is created. Only after
     that report is verified may terminal cleanup remove the PM working record.

@@ -20,6 +20,7 @@ responsibilities = [
   "สร้างรายงานคนภาษาไทยแบบ canonical ตามวันที่ปิดงานกรุงเทพก่อน FINAL_DONE",
   "ใช้ Job Files เป็น state และรายงานคำแนะนำ ROTATION_RECOMMENDED โดยไม่เปลี่ยน Thread เอง",
   "สร้าง token ledger จาก exact execution window และ deduplicated turn IDs พร้อม cost bucket, station wall time และ per-image metrics",
+  "บันทึก system error start/recover ด้วย timestamp จริง และสร้าง timing summary ที่แยก user elapsed, critical path, station active time, repair cycles และ bottleneck ก่อน token ledger",
   "ก่อน export ให้เรียก Brief lint และ run-group token rollup; งาน test ต้องรอ user_test_acceptance ก่อน cleanup"
 ]
 
@@ -46,6 +47,8 @@ brief_lint_script = "scripts/wcb_brief_lint.py"
 run_group_rollup_script = "scripts/wcb_run_group_token_rollup.py"
 token_turn_map_script = "scripts/wcb_session_turn_map.py"
 token_ledger_script = "scripts/wcb_session_token_ledger.py"
+timing_script = "scripts/wcb_job_timing.py"
+system_error_event_script = "scripts/wcb_system_error_event.py"
 prompt_move_manifest = "jobs/Project Manager/Report ประจำวัน/{job_id}/prompt-move-manifest.json"
 human_report = "งานทำแล้วรายงานคน/{yyyymmdd}/{job_id}-final-report.md"
 agent_report = "jobs/Project Manager/Report ประจำวัน/{job_name}/"

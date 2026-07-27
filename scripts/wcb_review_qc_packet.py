@@ -250,6 +250,9 @@ def main() -> int:
     resize = require_manifest(resize_path, job_id, workflow_version, "RESIZE_SCRIPT")
     logo = require_manifest(logo_path, job_id, workflow_version, "LOGO_SCRIPT")
     production_rows = rows_by_prompt(production)
+    accounting_rows = production.get("generation_accounting", {})
+    if not isinstance(accounting_rows, dict):
+        raise SystemExit("Agent02 generation accounting missing")
     resize_rows = rows_by_prompt(resize)
     logo_rows = rows_by_prompt(logo)
 
@@ -257,6 +260,7 @@ def main() -> int:
     ocr_prompts = ocr.get("prompts", {}) if isinstance(ocr.get("prompts", {}), dict) else {}
     report_dir = workspace / "jobs/Image Producer/Report" / job_id
     crop_dir = report_dir / "review-qc-crops"
+    safe_zone_crop_dir = report_dir / "review-safe-zone-crops"
     contact_sheet_path = report_dir / "review-contact-sheet.png"
     output_path = (
         Path(args.output).resolve()
@@ -277,6 +281,7 @@ def main() -> int:
     packet_items: dict[str, Any] = {}
     contact_images: list[tuple[str, Image.Image]] = []
     warnings: list[str] = []
+    safe_zone_suspects: list[str] = []
 
     for prompt in required:
         filename = contract["items"][prompt]["locked_filename"]
@@ -291,6 +296,19 @@ def main() -> int:
         contact_images.append((prompt, image.copy()))
         safe = safe_zone_metrics(image, clamp_bbox(list(safe_bbox), image.width, image.height))
         warnings.extend(f"{prompt}:{warning}" for warning in safe["warnings"])
+        if safe["warnings"]:
+            safe_zone_suspects.append(prompt)
+        safe_zone_crop = image.crop(tuple(safe["sample_bbox"]))
+        if zoom_scale > 1:
+            safe_zone_crop = safe_zone_crop.resize(
+                (
+                    safe_zone_crop.width * zoom_scale,
+                    safe_zone_crop.height * zoom_scale,
+                ),
+                Image.Resampling.LANCZOS,
+            )
+        safe_zone_crop_path = safe_zone_crop_dir / f"{prompt}-safe-zone.png"
+        atomic_png(safe_zone_crop, safe_zone_crop_path)
 
         safe_spec = contract["items"][prompt].get("logo_safe_zone")
         text_bbox_raw = safe_spec.get("text_bbox") if isinstance(safe_spec, dict) else None
@@ -305,6 +323,9 @@ def main() -> int:
         atomic_png(text_crop, crop_path)
 
         producer_row = production_rows.get(prompt, {})
+        accounting_row = accounting_rows.get(prompt, {})
+        if not isinstance(accounting_row, dict):
+            raise SystemExit(f"{prompt}: generation accounting row missing")
         resize_row = resize_rows.get(prompt, {})
         logo_row = logo_rows.get(prompt, {})
         required_hashes = {
@@ -350,6 +371,15 @@ def main() -> int:
             "text_crop": relative(crop_path, workspace),
             "text_crop_bbox": list(text_bbox),
             "safe_zone": safe,
+            "safe_zone_crop": relative(safe_zone_crop_path, workspace),
+            "safe_zone_crop_sha256": sha256_file(safe_zone_crop_path),
+            "generation_round": int(
+                accounting_row.get(
+                    "repair_round",
+                    accounting_row.get("generation_round", 0),
+                )
+                or 0
+            ),
             "ocr": ocr_prompts.get(prompt, {
                 "status": "NOT_RUN",
                 "authority": "WARNING_ONLY",
@@ -375,6 +405,16 @@ def main() -> int:
         },
         "contact_sheet": relative(contact_sheet_path, workspace),
         "warnings": warnings,
+        "safe_zone_triage": {
+            "status": (
+                "REVIEW_REQUIRED"
+                if safe_zone_suspects
+                else "NOT_REQUIRED"
+            ),
+            "automatic_fail": False,
+            "authority": "Agent04",
+            "suspect_prompts": safe_zone_suspects,
+        },
         "items": packet_items,
     }
     atomic_json(output_path, packet)

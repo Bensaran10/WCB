@@ -15,6 +15,12 @@ Use this skill only for Agent 06. It is mandatory for `review`, `article_image`,
 - For review/article-image, `review-qc-packet.json`, including exact image
   checksums and prepared crops. Treat OCR and safe-zone fields as hints only.
 
+Before opening every image in a review/article-image batch, run
+`scripts/wcb_safe_zone_triage.py status`. When it returns `REVIEW_REQUIRED`,
+run `request`, commit `SAFE_ZONE_REVIEW_REQUIRED` to Agent04, and stop the
+language inspection for that turn. When it returns `CLEARED` or
+`NOT_REQUIRED`, continue. A warning alone is never a language failure.
+
 ## Inspect
 
 Open the actual image files. Check:
@@ -26,7 +32,7 @@ Open the actual image files. Check:
 - No mojibake, gibberish, malformed script, missing marks, wrong-language text, or unintended translation.
 - Proper nouns, broker names, platform names, product names, license names, and numeric claims remain exact.
 - Imagegen-rendered text is allowed when it matches the approved wording exactly and is readable. Return `FIX_TEXT` if any visible text is wrong-language, unapproved, hallucinated, malformed, unreadable, missing, or numerically different from the brief/prompt.
-- Return `FIX_TEXT` when visible text uses AI-looking separators such as `+`, `;`, or `:` as connectors unless the exact source/approved wording requires that character. Ask for natural connector words, spacing, or line breaks that preserve the same meaning and language.
+- Return `FIX_TEXT` when visible text uses AI-looking connector separators such as `+`, `;`, `:`, middle dot `·`, standalone hyphen/dash `-` or `–`, or em dash `—`, unless the exact source/approved wording requires that character. Ask for natural connector words, spacing, or line breaks that preserve the same meaning and language. Do not flag legitimate minus signs or hyphens inside names/codes.
 - If no visible text exists, confirm that explicitly rather than skipping the station.
 
 ## Shared QC Fact Sheet
@@ -35,6 +41,18 @@ Write `jobs/Language QC/Report/{job_id}/qc-fact-sheet.json` for every job. For
 each image record the PNG checksum, dimensions, visible text found, approved
 text source, on-image language, and Language QC decision. Agent07 and Agent04
 reuse these accepted facts instead of re-extracting them.
+
+For review/article-image, run
+`scripts/wcb_language_qc_checkpoint.py status` before inspection. Inspect only
+its pending Prompt set, then call `record` immediately after each Prompt
+decision. After a system error, rerun `status` and reuse only checksum- and
+dependency-matching `LANGUAGE_PASS` or `NO_VISIBLE_TEXT_CONFIRMED` entries.
+Never reread a matching completed Prompt just to reconstruct the fact sheet.
+For DELTA_RUN, pass only the dependency-check `inspect_prompts` as
+`--expected`, finalize those entries to `qc-fact-sheet.delta.json`, then use
+`scripts/wcb_delta_fact_merge.py` to create the full
+`qc-fact-sheet.json`. For a normal all-PASS run, finalize the required set
+directly to `qc-fact-sheet.json`.
 
 For a review `DELTA_RUN`, run `scripts/wcb_delta_dependency_check.py` before
 inspection. Inspect only the affected/invalidated Prompts when it returns
@@ -67,7 +85,7 @@ Translate directly into Thai for review even if the source image language is not
 
 - `LANGUAGE_PASS`: every visible text item is readable, approved, exact, and in the requested language.
 - `NO_VISIBLE_TEXT_CONFIRMED`: no visible text exists and the image may continue to the next routed station.
-- `FIX_TEXT`: language issue is clear and correctable, including unnecessary `+`, `;`, or `:` separators; provide exact replacement text and affected file/prompt number.
+- `FIX_TEXT`: language issue is clear and correctable, including unnecessary `+`, `;`, `:`, `·`, `-`, `–`, or `—` connector separators; provide exact replacement text and affected file/prompt number.
 - `LANGUAGE_BLOCKED`: approved wording/language source is missing or unreadable.
 
 Do not generate/edit images or approve final visual quality. Write the checksum-
@@ -75,3 +93,12 @@ bound fact sheet, stage the PNGs, call `scripts/wcb_commit_handoff.py` once, and
 wake only the routed station. The receiver validates without advancing. Any
 stage/commit/wake failure is `HANDOFF_BLOCKED`; never put a result under
 `output/` or leave a silent PASS.
+
+Before committing `FIX_TEXT` for review/article-image, call
+`scripts/wcb_repair_quota.py fail` for every rejected Prompt using
+`review-qc-packet.json` `generation_round` and current logo-output checksum.
+If any result is `STOP_BRIEF_REQUIRED`, write the Stop Brief and do not wake
+Agent02. Otherwise write a compact repair brief with the exact approved
+replacement and an exact `x, y, width, height` pixel box on the current
+`1024x576` image, run `scripts/wcb_delta_run_packager.py`, and route only the
+affected Prompt set. Never authorize or request a third repair round.

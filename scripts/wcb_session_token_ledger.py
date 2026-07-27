@@ -170,6 +170,33 @@ def load_thresholds(config_path: str | None) -> dict[str, Any]:
     return thresholds
 
 
+def load_timing(
+    path: str | None,
+    job_id: str,
+    after: datetime,
+    before: datetime,
+) -> dict[str, Any] | None:
+    if not path:
+        return None
+    timing = json.loads(
+        Path(path).resolve().read_text(encoding="utf-8")
+    )
+    if not isinstance(timing, dict):
+        raise ValueError("--timing-json must contain a JSON object")
+    if timing.get("status") != "RECORDED":
+        raise ValueError("--timing-json status must be RECORDED")
+    if timing.get("job_id") != job_id:
+        raise ValueError("--timing-json job_id mismatch")
+    window = timing.get("execution_window", {})
+    timing_after = parse_time(str(window.get("after") or ""))
+    timing_before = parse_time(str(window.get("before") or ""))
+    if timing_after != after or timing_before != before:
+        raise ValueError(
+            "--timing-json execution window must exactly match token ledger"
+        )
+    return timing
+
+
 def diagnose(summary: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, Any]:
     cost = float(summary.get("token_cost_thb") or 0)
     normal_max = float(thresholds.get("normal_cost_thb_max") or 480)
@@ -202,6 +229,37 @@ def diagnose(summary: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, A
     ]
     if long_context:
         reasons.append(f"long-context calls: {', '.join(long_context)}")
+    timing = summary.get("timing")
+    if isinstance(timing, dict):
+        repair_cycles = timing.get("repair_cycles", [])
+        if isinstance(repair_cycles, list) and repair_cycles:
+            reasons.append(
+                "repair amplification: "
+                f"{len(repair_cycles)} cycle(s), "
+                f"{float(timing.get('repair_elapsed_seconds') or 0) / 60:.1f} min"
+            )
+        system_errors = timing.get("system_error_events", [])
+        if isinstance(system_errors, list) and system_errors:
+            reasons.append(
+                "system-error overhead: "
+                f"{len(system_errors)} event(s), "
+                f"{float(timing.get('system_error_elapsed_seconds_known') or 0) / 60:.1f} "
+                "known min"
+            )
+        violations = timing.get("soft_budget", {}).get(
+            "violations",
+            [],
+        )
+        if isinstance(violations, list) and violations:
+            codes = sorted({
+                str(row.get("code"))
+                for row in violations
+                if isinstance(row, dict) and row.get("code")
+            })
+            if codes:
+                reasons.append(
+                    "latency soft-budget warnings: " + ", ".join(codes)
+                )
     if not reasons:
         reasons.append("within configured post-job diagnosis thresholds")
     return {
@@ -253,6 +311,44 @@ def render_markdown(summary: dict[str, Any]) -> str:
         "| Station | Model | Turns | Calls | Wall sec | Input | Cached | Output | Token cost THB |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
+    timing = summary.get("timing")
+    if isinstance(timing, dict):
+        bottleneck = timing.get("bottleneck", {})
+        time_lines = [
+            "## Time And Bottleneck",
+            "",
+            f"- User elapsed time: {float(timing.get('elapsed_seconds') or 0) / 60:.1f} min",
+            (
+                "- Summed station active time: "
+                f"{float(summary.get('station_active_time_seconds_summed') or 0) / 60:.1f} min "
+                "(may overlap; do not treat as user elapsed time)"
+            ),
+            (
+                "- Critical-path bottleneck: "
+                f"{bottleneck.get('station') or 'ไม่ทราบ'} "
+                f"({float(bottleneck.get('elapsed_seconds') or 0) / 60:.1f} min)"
+            ),
+            f"- Repair cycles: {len(timing.get('repair_cycles', []))}",
+            f"- Repair-cycle elapsed: {float(timing.get('repair_elapsed_seconds') or 0) / 60:.1f} min",
+            f"- System errors: {len(timing.get('system_error_events', []))}",
+            (
+                "- Known system-error elapsed: "
+                f"{float(timing.get('system_error_elapsed_seconds_known') or 0) / 60:.1f} min"
+            ),
+            "",
+            "| Critical-path station | Elapsed min |",
+            "| --- | ---: |",
+        ]
+        for station, duration in timing.get(
+            "station_elapsed_seconds",
+            {},
+        ).items():
+            time_lines.append(
+                f"| {station} | {float(duration) / 60:.1f} |"
+            )
+        time_lines.append("")
+        cost_heading = lines.index("## Cost By Station")
+        lines[cost_heading:cost_heading] = time_lines
     for row in summary["stations"]:
         lines.append(
             f"| {row['station']} | {row['model']} | {len(row['turn_ids'])} | "
@@ -305,6 +401,13 @@ def main() -> int:
     parser.add_argument("--final-images", type=int, default=0)
     parser.add_argument("--imagegen-calls", type=int, default=0)
     parser.add_argument("--image-generation-cost-thb", type=float)
+    parser.add_argument(
+        "--timing-json",
+        help=(
+            "Canonical wcb_job_timing.py JSON for the exact same "
+            "execution window"
+        ),
+    )
     parser.add_argument("--usd-thb", type=float, default=33.631)
     parser.add_argument("--input-usd-per-m", type=float, default=5.0)
     parser.add_argument("--cached-input-usd-per-m", type=float, default=0.5)
@@ -321,6 +424,12 @@ def main() -> int:
     before = parse_time(args.before)
     if after > before:
         raise SystemExit("--after must be at or before --before")
+    timing = load_timing(
+        args.timing_json,
+        args.job_id,
+        after,
+        before,
+    )
     session_map = json.loads(args.session_map)
     if not isinstance(session_map, dict):
         raise ValueError("--session-map must be a JSON object")
@@ -439,7 +548,7 @@ def main() -> int:
     }
     complete = not missing_turn_ids and not incomplete_turn_ids
     summary = {
-        "schema_version": 2,
+        "schema_version": 3,
         "job_id": args.job_id,
         "run_group_id": args.run_group_id or args.job_id,
         "status": args.status,
@@ -458,6 +567,11 @@ def main() -> int:
         },
         "model_calls": total_calls,
         "station_wall_time_seconds": round(total_wall, 3),
+        "station_active_time_seconds_summed": round(total_wall, 3),
+        "timing_status": (
+            "RECORDED" if timing is not None else "NOT_SUPPLIED"
+        ),
+        "timing": timing,
         "tokens": {
             **totals,
             "uncached_input_tokens": max(

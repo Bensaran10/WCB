@@ -197,6 +197,49 @@ def validate_token_ledger_for_final_done(card: dict[str, Any], card_path: Path |
             raise ValueError(f"{key} must point to a Markdown file: {resolved}")
         if not resolved.is_file():
             raise ValueError(f"{key} is missing: {resolved}")
+    if policy.get("timing_report_required", False):
+        if facts.get("timing_report_status") != "RECORDED":
+            raise ValueError(
+                "FINAL_DONE requires timing_report_status=RECORDED"
+            )
+        raw = facts.get("timing_report_json_path")
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError(
+                "FINAL_DONE requires timing_report_json_path"
+            )
+        timing_path = Path(raw)
+        resolved = (
+            timing_path.resolve()
+            if timing_path.is_absolute()
+            else (workspace / timing_path).resolve()
+        )
+        try:
+            resolved.relative_to(workspace)
+        except ValueError as exc:
+            raise ValueError(
+                f"timing_report_json_path is outside workspace: {resolved}"
+            ) from exc
+        if resolved.suffix.lower() != ".json" or not resolved.is_file():
+            raise ValueError(
+                f"timing_report_json_path is missing or not JSON: {resolved}"
+            )
+        timing = load_json(resolved)
+        if (
+            timing.get("status") != "RECORDED"
+            or timing.get("job_id") != card.get("job_id")
+        ):
+            raise ValueError(
+                "timing_report_json_path does not contain the canonical "
+                "recorded timing report for this job"
+            )
+        for key in (
+            "job_elapsed_seconds",
+            "repair_cycle_count",
+            "system_error_event_count",
+            "timing_bottleneck_seconds",
+        ):
+            if not isinstance(facts.get(key), (int, float)):
+                raise ValueError(f"FINAL_DONE requires timing fact {key}")
     if config.get("run_group_accounting", {}).get("required", False):
         if facts.get("run_group_token_rollup_status") != "PASS":
             raise ValueError("FINAL_DONE requires run_group_token_rollup_status=PASS")
@@ -284,6 +327,18 @@ def render_human_final_report(card: dict[str, Any]) -> str:
     token_calls = facts.get("token_model_calls")
     token_cost = facts.get("token_cost_thb")
     run_group_cost = facts.get("run_group_known_total_cost_thb")
+    elapsed_seconds = facts.get("job_elapsed_seconds")
+    station_active_seconds = facts.get(
+        "station_active_time_seconds_summed"
+    )
+    repair_cycles = facts.get("repair_cycle_count")
+    repair_seconds = facts.get("repair_elapsed_seconds")
+    system_errors = facts.get("system_error_event_count")
+    system_error_seconds = facts.get(
+        "system_error_elapsed_seconds_known"
+    )
+    bottleneck_station = facts.get("timing_bottleneck_station")
+    bottleneck_seconds = facts.get("timing_bottleneck_seconds")
     override = facts.get("user_override") or facts.get("job_override")
     repair = facts.get("route_repair_status") or facts.get("repair_action")
 
@@ -330,6 +385,58 @@ def render_human_final_report(card: dict[str, Any]) -> str:
         f"- ต้นทุนโดยประมาณ: {token_cost if token_cost is not None else 'ไม่ระบุ'} บาท",
         f"- Run group: `{card.get('run_group_id', card['job_id'])}`",
         f"- ต้นทุนรวม Run group ที่ทราบ: {run_group_cost if run_group_cost is not None else 'ไม่ระบุ'} บาท",
+        "",
+        "## เวลาและคอขวด",
+        "",
+        (
+            "- เวลาที่ผู้ใช้รอจริง: "
+            + (
+                f"{float(elapsed_seconds) / 60:.1f} นาที"
+                if isinstance(elapsed_seconds, (int, float))
+                else "ไม่ระบุ"
+            )
+        ),
+        (
+            "- เวลาทำงานรวมของสถานี: "
+            + (
+                f"{float(station_active_seconds) / 60:.1f} นาที "
+                "(อาจซ้อนกัน จึงไม่ใช่เวลารอจริง)"
+                if isinstance(station_active_seconds, (int, float))
+                else "ไม่ระบุ"
+            )
+        ),
+        (
+            "- คอขวด critical path: "
+            + (
+                f"{bottleneck_station} "
+                f"{float(bottleneck_seconds) / 60:.1f} นาที"
+                if bottleneck_station
+                and isinstance(bottleneck_seconds, (int, float))
+                else "ไม่ระบุ"
+            )
+        ),
+        (
+            f"- วงจรซ่อม: {repair_cycles if repair_cycles is not None else 'ไม่ระบุ'} รอบ"
+        ),
+        (
+            "- เวลาวงจรซ่อม: "
+            + (
+                f"{float(repair_seconds) / 60:.1f} นาที"
+                if isinstance(repair_seconds, (int, float))
+                else "ไม่ระบุ"
+            )
+        ),
+        (
+            f"- System error: {system_errors if system_errors is not None else 'ไม่ระบุ'} เหตุการณ์"
+        ),
+        (
+            "- เวลา system error ที่ยืนยันได้: "
+            + (
+                f"{float(system_error_seconds) / 60:.1f} นาที"
+                if isinstance(system_error_seconds, (int, float))
+                else "ไม่ระบุ"
+            )
+        ),
     ])
     notes = []
     if override:
@@ -388,7 +495,15 @@ def write_human_final_report(
 
 def is_delta_reroute_status(status: str) -> bool:
     upper = status.upper()
-    return "REGENERATE" in upper or upper == "FIX_TEXT"
+    return (
+        "REGENERATE" in upper
+        or upper == "FIX_TEXT"
+        or upper
+        in {
+            "SAFE_ZONE_REVIEW_REQUIRED",
+            "SAFE_ZONE_CLEAR",
+        }
+    )
 
 
 def waiting_status(next_station: str) -> str:
@@ -504,6 +619,7 @@ def command_init(args: argparse.Namespace) -> int:
         "resolved_on_image_language": args.resolved_on_image_language,
         "run_group_token_rollup_status": "PENDING",
         "final_brief_lint_status": "PENDING",
+        "timing_report_status": "PENDING",
     }
 
     card = {

@@ -26,7 +26,7 @@ Do not alter root `input/`, read another broker/job, or use a flat station path 
 6. Check for AI-looking symbols, AI icons, watermarks, stray glyphs, or instructions that would add AI artifacts. Patch only to remove or prevent those symbols/artifacts.
 7. Check that all facts, numbers, dates, names, tickers, and claims match the Brief/source. Patch only facts that conflict with the Brief; do not add new claims.
 8. Check visible text fidelity against `resolved_on_image_language`. Correct a conflicting `Target Language` field in the staged Brief before production; do not retain two language authorities.
-9. For visible text, replace AI-fragile separators such as `+`, `;`, `:`, `·`, `—`, and `–` with natural wording, spacing, or line breaks that preserve the same meaning. Do not drop the connected idea; add only the minimal connector words needed for the source language and context. Keep `+`, `;`, or `:` only when the exact source text requires that character.
+9. For visible text, replace AI-fragile connector separators such as `+`, `;`, `:`, middle dot `·`, standalone hyphen/dash `-` or `–`, and em dash `—` with natural wording, spacing, or line breaks that preserve the same meaning. Do not drop the connected idea; add only the minimal connector words needed for the source language and context. Keep any listed character only when the exact source requires it; preserve legitimate minus signs and hyphens inside names or codes.
 10. Assign prompt Family by route intent, not by script convenience:
     - `news`, `cover`, and `news_resize` cover routes use `Family A`.
     - `review` and `article_image` routes use `Family B`.
@@ -68,7 +68,7 @@ contract failure blocks handoff. News/cover jobs do not use this review
 contract and keep their existing packet. Run `scripts/wcb_brief_lint.py` on the
 staged Brief before the contract builder; any lint failure blocks handoff.
 
-Clean visible text only against the original/Brief: fix misspellings, malformed punctuation, unsafe separators, AI-fragile separators, and script/language mismatches while preserving paths/brands/codes and required claims. For `+`, `;`, `:`, `·`, `—`, and `–`, rewrite only the visible text fragment into natural connector wording, spacing, or line breaks that keep the same meaning and add no new claim; keep `+`, `;`, or `:` only when source-required. Keep shared rules out of individual prompts, except required Family B `Background color ratio`, Brand Standard color corrections, AI-symbol/artifact prevention, and image-specific risks.
+Clean visible text only against the original/Brief: fix misspellings, malformed punctuation, unsafe separators, AI-fragile separators, and script/language mismatches while preserving paths/brands/codes and required claims. For connector use of `+`, `;`, `:`, `·`, `-`, `–`, and `—`, rewrite only the visible text fragment into natural connector wording, spacing, or line breaks that keep the same meaning and add no new claim; keep a character only when source-required. Keep shared rules out of individual prompts, except required Family B `Background color ratio`, Brand Standard color corrections, AI-symbol/artifact prevention, and image-specific risks.
 
 For news/cover jobs, preserve `Family A` in the manifest and job card. Do not add review-only Family B layout instructions, logo clear-space rules, or card-template constraints unless the original prompt/Brief already asks for them. News/cover routes do not receive the WCB website logo.
 

@@ -38,10 +38,16 @@ Each producer uses `imagegen/tool` only. For each assigned prompt in each produc
   `imagegen_contract`; do not paraphrase it. ImageGen is the only tool allowed
   to place packet assets in the generated image. Do not use scripts, PIL, or
   another tool to compose, edit, redraw, or replace evidence assets.
-- Do not add AI-looking visible separators or filler symbols. Avoid `+`, `;`, and `:` as text connectors unless the exact approved/source text requires them; use natural connector words, spacing, or line breaks instead. Do not add decorative glyphs merely to fill whitespace.
+- Do not add AI-looking visible separators or filler symbols. Avoid `+`, `;`, `:`, middle dot `·`, standalone hyphen/dash `-` or `–`, and em dash `—` as text connectors unless the exact approved/source text requires them; use natural connector words, spacing, or line breaks instead. Preserve legitimate minus signs and hyphens inside names/codes. Do not add decorative glyphs merely to fill whitespace.
 - Safe Zone areas must continue the image background, color, or texture and must not appear as a white box or separate frame unless the prompt explicitly requires it.
 - Verify the file exists before reporting success.
 - Do not self-regenerate inside the same station run. QC-requested regeneration uses a fresh `DELTA_RUN` containing only the affected prompt.
+- Before dispatching a `DELTA_RUN`, require
+  `delta-run-manifest.json` from `scripts/wcb_delta_run_packager.py`. Its
+  `authorized_repair_round_by_prompt` must exactly cover the affected Prompt
+  set and match the job-card repair-quota ledger. Put that round in the lane
+  packet and generation accounting as both `generation_round` and
+  `repair_round`; never infer or increment it locally.
 - Do not create, attach, display, save, or report preview/alternate images. If imagegen returns more than one image or a multi-candidate canvas, save nothing and return `GENERATION_COUNT_BLOCKED`.
 - Keep the output folder PNG-only. Reports, manifests, metadata, variants, and `candidate-*` names belong nowhere in that folder.
 - Do not add the WCB website logo. Follow the current prompt and batch style guide; create a compliant image for QC rather than self-rejecting a producible prompt.
@@ -63,8 +69,10 @@ Each producer uses `imagegen/tool` only. For each assigned prompt in each produc
 8. Advance the separate canonical Logo Script result once, run
    `scripts/wcb_review_qc_packet.py` on the logo outputs, and wake only the
    routed next station using job/result/QC-packet paths. The receiver validates
-   without advancing. Safe-zone/OCR/PII watch results in the packet are
-   warnings, never Agent06 or Agent04 decisions.
+   without advancing. Safe-zone/OCR/PII watch results in the packet remain
+   warnings. The packet also contains a generated-round field and checksum-bound
+   safe-zone crop for the configured Agent04 mini-check; neither is an
+   automatic QC decision.
 
 While a lane is active, wait for its completion event without polling, nudging,
 or writing repeated WAITING reports. `BLOCKED` requires a producer/tool/asset

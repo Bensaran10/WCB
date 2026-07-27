@@ -87,7 +87,8 @@ def main() -> int:
     activation_status = str(activation.get("status") or "ACTIVE")
     dispatch_allowed = activation.get("new_job_dispatch_allowed", True) is True
     rule_sync_status = str(
-        activation.get("last_rule_sync", {}).get(
+        activation.get("rule_sync_progress", {}).get("status")
+        or activation.get("last_rule_sync", {}).get(
             "existing_threads_rule_update_status"
         )
         or ""
@@ -109,7 +110,8 @@ def main() -> int:
             "rule_sync_status": rule_sync_status,
             "rule_update": activation.get("rule_update"),
             "affected_stations": activation.get("affected_stations", []),
-            "next_action": activation.get("last_rule_sync", {}).get("next_action")
+            "next_action": activation.get("pending_action")
+            or activation.get("last_rule_sync", {}).get("next_action")
             or "wait for explicit user station rule sync/rotation and activation command",
         }
         print(json.dumps(report, ensure_ascii=False, indent=2))

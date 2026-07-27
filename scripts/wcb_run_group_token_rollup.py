@@ -61,14 +61,22 @@ def render_markdown(rollup: dict[str, Any]) -> str:
         f"- Known token cost: {totals['token_cost_thb']:.2f} THB",
         f"- Image generation calls: {totals['imagegen_calls']}",
         f"- Known total cost: {totals['known_total_cost_thb']:.2f} THB",
+        f"- Sum of per-job user elapsed time: {totals['job_elapsed_seconds'] / 60:.1f} min",
+        f"- Repair cycles: {totals['repair_cycles']}",
+        f"- Repair-cycle elapsed: {totals['repair_elapsed_seconds'] / 60:.1f} min",
+        f"- System errors: {totals['system_error_events']}",
+        f"- Known system-error elapsed: {totals['system_error_elapsed_seconds_known'] / 60:.1f} min",
         "- Image generation cost remains unknown when any job lacks billing evidence.",
         "",
-        "| Job | Status | Calls | Tokens | Known cost THB | Final images |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
+        "| Job | Status | Elapsed min | Repairs | System errors | Calls | Tokens | Known cost THB | Final images |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in rollup["jobs"]:
         lines.append(
-            f"| {row['job_id']} | {row['status']} | {row['model_calls']} | "
+            f"| {row['job_id']} | {row['status']} | "
+            f"{row['elapsed_seconds'] / 60:.1f} | "
+            f"{row['repair_cycles']} | {row['system_error_events']} | "
+            f"{row['model_calls']} | "
             f"{row['total_tokens']:,} | {row['known_total_cost_thb']:.2f} | "
             f"{row['final_images']} |"
         )
@@ -105,6 +113,11 @@ def main() -> int:
         "token_cost_thb": 0.0,
         "imagegen_calls": 0,
         "known_total_cost_thb": 0.0,
+        "job_elapsed_seconds": 0.0,
+        "repair_cycles": 0,
+        "repair_elapsed_seconds": 0.0,
+        "system_error_events": 0,
+        "system_error_elapsed_seconds_known": 0.0,
     })
     rows: list[dict[str, Any]] = []
     delivered_images = 0
@@ -121,7 +134,22 @@ def main() -> int:
             image_cost_complete = False
         totals["known_total_cost_thb"] += float(summary.get("known_total_cost_thb") or 0)
         final_images = int(summary.get("final_images") or 0)
-        delivered_images = max(delivered_images, final_images)
+        delivered_images += final_images
+        timing = summary.get("timing")
+        if not isinstance(timing, dict):
+            timing = {}
+        elapsed_seconds = float(timing.get("elapsed_seconds") or 0)
+        repair_cycles = len(timing.get("repair_cycles", []))
+        system_error_events = len(timing.get("system_error_events", []))
+        totals["job_elapsed_seconds"] += elapsed_seconds
+        totals["repair_cycles"] += repair_cycles
+        totals["repair_elapsed_seconds"] += float(
+            timing.get("repair_elapsed_seconds") or 0
+        )
+        totals["system_error_events"] += system_error_events
+        totals["system_error_elapsed_seconds_known"] += float(
+            timing.get("system_error_elapsed_seconds_known") or 0
+        )
         rows.append({
             "job_id": summary["job_id"],
             "status": summary.get("status"),
@@ -129,12 +157,27 @@ def main() -> int:
             "total_tokens": int(tokens.get("total_tokens") or 0),
             "known_total_cost_thb": float(summary.get("known_total_cost_thb") or 0),
             "final_images": final_images,
+            "elapsed_seconds": elapsed_seconds,
+            "repair_cycles": repair_cycles,
+            "repair_elapsed_seconds": float(
+                timing.get("repair_elapsed_seconds") or 0
+            ),
+            "system_error_events": system_error_events,
+            "system_error_elapsed_seconds_known": float(
+                timing.get("system_error_elapsed_seconds_known") or 0
+            ),
         })
 
     for key in ("token_cost_thb", "known_total_cost_thb"):
         totals[key] = round(float(totals[key]), 2)
+    for key in (
+        "job_elapsed_seconds",
+        "repair_elapsed_seconds",
+        "system_error_elapsed_seconds_known",
+    ):
+        totals[key] = round(float(totals[key]), 3)
     rollup = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_group_id": args.run_group_id,
         "created_at": now_iso(),
         "job_count": len(rows),

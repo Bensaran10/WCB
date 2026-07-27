@@ -110,6 +110,34 @@ def main() -> int:
     unknown = sorted(set(affected) - set(card.get("required_set", [])))
     if unknown:
         raise SystemExit(f"affected prompts outside required_set: {','.join(unknown)}")
+    quota = (
+        card.get("state", {})
+        .get("facts", {})
+        .get("repair_quota_by_prompt", {})
+    )
+    if not isinstance(quota, dict):
+        raise SystemExit("repair_quota_by_prompt is missing")
+    authorized_rounds: dict[str, int] = {}
+    for prompt in affected:
+        entry = quota.get(prompt)
+        if not isinstance(entry, dict):
+            raise SystemExit(f"{prompt}: repair quota entry is missing")
+        latest = entry.get("latest_decision")
+        if (
+            not isinstance(latest, dict)
+            or latest.get("status") != "DELTA_RUN_ALLOWED"
+            or not isinstance(latest.get("next_repair_round"), int)
+        ):
+            raise SystemExit(
+                f"{prompt}: latest repair quota decision does not authorize "
+                "DELTA_RUN"
+            )
+        repair_round = int(latest["next_repair_round"])
+        if repair_round not in entry.get("repair_rounds_authorized", []):
+            raise SystemExit(
+                f"{prompt}: authorized repair round is missing from quota ledger"
+            )
+        authorized_rounds[prompt] = repair_round
 
     input_root = config.get("station_input_roots", {}).get(args.target_station)
     if not input_root:
@@ -140,6 +168,7 @@ def main() -> int:
         "run_mode": "DELTA_RUN",
         "target_station": args.target_station,
         "affected": affected,
+        "authorized_repair_round_by_prompt": authorized_rounds,
         "created_at": now_iso(),
         "job_card": rel(card_path, workspace),
         "copied": copied,

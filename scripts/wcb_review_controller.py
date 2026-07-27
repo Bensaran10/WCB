@@ -332,6 +332,16 @@ def collect(
     }
     files: dict[str, Any] = {}
     normalized_accounting: dict[str, Any] = {}
+    maximum_repairs = int(
+        config.get("quality", {}).get("max_regenerate_rounds", 2)
+    )
+    repair_quota = (
+        card.get("state", {})
+        .get("facts", {})
+        .get("repair_quota_by_prompt", {})
+    )
+    if not isinstance(repair_quota, dict):
+        repair_quota = {}
     for prompt in required:
         entry = accounting[prompt]
         if not isinstance(entry, dict):
@@ -352,6 +362,37 @@ def collect(
         filename = contract["items"][prompt]["locked_filename"]
         if entry.get("output_file") != filename:
             raise ValueError(f"{prompt}: output filename mismatch")
+        raw_round = entry.get(
+            "repair_round",
+            entry.get("generation_round", 0),
+        )
+        if isinstance(raw_round, bool) or not isinstance(raw_round, int):
+            raise ValueError(f"{prompt}: repair_round must be an integer")
+        generation_round = int(raw_round)
+        if not 0 <= generation_round <= maximum_repairs:
+            raise ValueError(
+                f"{prompt}: repair_round must be between 0 and "
+                f"{maximum_repairs}"
+            )
+        entry_run_mode = str(
+            entry.get("run_mode")
+            or ("DELTA_RUN" if generation_round else "NORMAL_RUN")
+        )
+        if entry_run_mode == "DELTA_RUN":
+            authorized = (
+                repair_quota.get(prompt, {})
+                .get("repair_rounds_authorized", [])
+            )
+            if generation_round == 0 or generation_round not in authorized:
+                raise ValueError(
+                    f"{prompt}: DELTA_RUN repair round {generation_round} "
+                    "is not authorized by repair_quota_by_prompt"
+                )
+        elif generation_round != 0:
+            raise ValueError(
+                f"{prompt}: non-delta accounting cannot use repair round "
+                f"{generation_round}"
+            )
         path = output_dir / filename
         if not path.is_file():
             raise ValueError(f"{prompt}: generated output missing")
@@ -364,8 +405,15 @@ def collect(
             "sha256": sha256_file(path),
             "dimensions": dimensions,
             "owner_lane": contract["owner_by_prompt"][prompt],
+            "generation_round": generation_round,
         }
-        normalized_accounting[prompt] = {**entry, "output_file": filename}
+        normalized_accounting[prompt] = {
+            **entry,
+            "output_file": filename,
+            "run_mode": entry_run_mode,
+            "generation_round": generation_round,
+            "repair_round": generation_round,
+        }
 
     production_manifest = {
         "schema_version": 2,

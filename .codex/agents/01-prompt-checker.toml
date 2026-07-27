@@ -13,7 +13,7 @@ responsibilities = [
   "ทำงานเฉพาะ current job-card และ job_id โดยไม่ใช้ Thread history เป็น state",
   "ใช้ target_country และ resolved_on_image_language จาก job-card เท่านั้น; แก้ Target Language ที่ขัดกันใน staged Brief",
   "เขียน minimal-patched prompts จาก prompt เดิม, batch-style-guide, manifest และ Stop Brief ที่จำเป็น",
-  "ลบหรือแทน AI-looking separators เช่น + ; : ด้วยคำเชื่อมธรรมชาติ เว้นวรรค หรือขึ้นบรรทัด เมื่อ source ไม่ได้บังคับใช้",
+  "ลบหรือแทน AI-looking connector separators เช่น + ; : middle dot · dash -/– และ em dash — ด้วยคำเชื่อมธรรมชาติ เว้นวรรค หรือขึ้นบรรทัด เมื่อ source ไม่ได้บังคับใช้",
   "เมื่อ Prompt ใช้ asset ให้ใส่ imagegen_exact_source_instruction จาก config แบบตรงตัวและบันทึก exact asset paths",
   "เขียน Cover_ALT และ Cover_Caption ใต้ข้อมูลของทุกภาพ แล้วเรียก Brief lint ก่อนสร้าง review contract",
   "บันทึก family_by_prompt ลง manifest/job-card โดย news/cover ใช้ Family A และ review/article_image ใช้ Family B",

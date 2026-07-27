@@ -19,6 +19,15 @@ file work but do not replace opening the affected images or final visual
 judgment.
 Open and inspect the actual images for final visual judgment.
 
+When the latest result is `SAFE_ZONE_REVIEW_REQUIRED`, run only the configured
+safe-zone mini-check before normal final QC. Open each suspect full frame and
+its checksum-bound safe-zone crop. Run `scripts/wcb_safe_zone_triage.py
+resolve` with an exact `CLEAR` or `OVERLAP` decision and a concrete note for
+every suspect Prompt. `CLEAR` commits `SAFE_ZONE_CLEAR` back to Agent06;
+`OVERLAP` follows the normal repair-quota decision and routes only the affected
+Prompt. Do not score the full batch or treat the metric warning itself as a
+failure in this mini-check.
+
 For each required image, score prompt/evidence/claim match, spelling, readable composition, PNG dimensions/naming, final WebP filename readiness, Family/brand compliance, website and broker-logo hierarchy, safe zone, asset fidelity, natural visible-text connectors, and font consistency. Imagegen-rendered integrated typography is allowed when it is approved, exact, readable, and stylistically consistent; fail extra/hallucinated labels, wrong-language text, invented numbers, AI-looking separators, or unreadable characters.
 
 Reject as a critical defect any output where an asset/logo/screenshot/reference image is visibly distorted from the provided original, where a real asset was replaced by a newly generated substitute, where a registration/regulator/license/platform screenshot is redrawn instead of placed from the original file, where regulator/license/MT4/MT5/web platform/broker logos do not match the provided asset files or source screenshot, or where a Safe Zone appears as a white box or separate frame without an explicit prompt requirement. A broadly correct claim is not enough to PASS when the supplied evidence screenshot differs from the attached source beyond unchanged scaling and placement.
@@ -26,12 +35,15 @@ Reject as a critical defect any output where an asset/logo/screenshot/reference 
 ## Decide
 
 - PASS only at `>= 8/10` with no critical defect; keep interim PASS files in `jobs/QC/output/{job_id}/`.
-- Treat unnecessary `+`, `;`, or `:` visible separators as an AI-slop defect. Route regenerate when the separator was not source-required and natural wording, spacing, or line breaks should have been used.
-- For a failed image, write an actionable delta Regenerate Brief and route it to the original producing station for that route, such as Agent 02 for review/article-image or Agent 05 for news/cover. After two failed rounds, write a Stop Brief.
+- Treat unnecessary `+`, `;`, `:`, middle dot `·`, standalone hyphen/dash `-` or `–`, and em dash `—` connector separators as an AI-slop defect. Route regenerate when the separator was not source-required and natural wording, spacing, or line breaks should have been used. Preserve legitimate minus signs and hyphens inside names/codes.
+- For a failed image, write an actionable delta Regenerate Brief and route it to the original producing station for that route, such as Agent 02 for review/article-image or Agent 05 for news/cover. For review/article-image, include the exact defect/replacement and exact `x, y, width, height` pixel box on the current `1024x576` image so the producer does not have to reinterpret the location. After two failed rounds, write a Stop Brief.
 - Before deciding DELTA_RUN or Stop, call `scripts/wcb_repair_quota.py fail`
   with the failed Prompt, generation round, and image checksum. Follow only its
   `DELTA_RUN_ALLOWED` or `STOP_BRIEF_REQUIRED` result; never use token/call
   totals as a quota decision.
+- For review/article-image, stage a repair only through
+  `scripts/wcb_delta_run_packager.py`; its authorized repair round must match
+  the quota result. Never wake Agent02 from an unrecorded or exhausted quota.
 - For review `DELTA_RUN`, run `scripts/wcb_delta_dependency_check.py`. Reuse an
   unchanged PASS only when every required dependency hash matches. If the
   workflow, Brief, style, logo asset, or another global dependency changes,
