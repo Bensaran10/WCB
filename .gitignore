@@ -1,0 +1,14 @@
+.DS_Store
+**/.DS_Store
+
+__pycache__/
+*.py[cod]
+
+# WCB runtime inputs, working state, backups, and generated outputs
+/backups/
+/input/
+/jobs/
+/output/
+/Prompt ทำแล้ว/
+/งานทำแล้วรายงานคน/
+/โทเคนรายงาน/

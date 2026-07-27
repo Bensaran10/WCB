@@ -33,13 +33,12 @@ search the workspace for assets.
 Each producer uses `imagegen/tool` only. For each assigned prompt in each production round, call imagegen exactly once and request exactly one standalone full-frame PNG at `jobs/Image Producer/output/{job_id}/Prompt{number}.png`. The request must explicitly say: `Return exactly one standalone image; no variants, alternatives, preview, contact sheet, split screen, side-by-side/two-up layout, or multiple candidate panels.`
 
 - This applies only to the assigned producer lanes Agent02A, Agent02B, and
-  Agent02C; Agent02 does not call imagegen. When a prompt uses an asset, logo,
-  screenshot, platform logo, broker logo, or reference image, pass the exact
-  packet asset to imagegen and use imagegen only. Do not use other tools to
-  draw, edit, compose, or replace the asset. If the prompt does not already say
-  `ภาพประกอบห้ามผิดเพี้ยนจากต้นฉบับ`, include that exact constraint in the
-  imagegen prompt.
-- Do not generate a new substitute for a real asset. MT4, MT5, web platform logos, and broker logos must come from the provided asset files when present, including folders such as `assets/logoplaform` and `assets/Brokerlogo`.
+  Agent02C; Agent02 does not call imagegen. Attach every asset listed in the
+  packet to ImageGen and use the exact fidelity instruction carried by
+  `imagegen_contract`; do not paraphrase it. ImageGen is the only tool allowed
+  to place packet assets in the generated image. Do not use scripts, PIL, or
+  another tool to compose, edit, redraw, or replace evidence assets.
+- Do not add AI-looking visible separators or filler symbols. Avoid `+`, `;`, and `:` as text connectors unless the exact approved/source text requires them; use natural connector words, spacing, or line breaks instead. Do not add decorative glyphs merely to fill whitespace.
 - Safe Zone areas must continue the image background, color, or texture and must not appear as a white box or separate frame unless the prompt explicitly requires it.
 - Verify the file exists before reporting success.
 - Do not self-regenerate inside the same station run. QC-requested regeneration uses a fresh `DELTA_RUN` containing only the affected prompt.
@@ -51,7 +50,8 @@ Each producer uses `imagegen/tool` only. For each assigned prompt in each produc
 
 1. Wait for all assigned lanes.
 2. Run `scripts/wcb_review_controller.py collect` to verify the real output set,
-   locked names, owner coverage, and one-call/one-image accounting.
+   locked names, owner coverage, exact attached-asset hashes, ImageGen-only
+   production, and one-call/one-image accounting.
 3. The controller writes `production-manifest.json` outside the PNG output
    folder. Every Prompt must have the exact one-call fields required by
    `scripts/wcb_preflight.py`.
@@ -63,9 +63,8 @@ Each producer uses `imagegen/tool` only. For each assigned prompt in each produc
 8. Advance the separate canonical Logo Script result once, run
    `scripts/wcb_review_qc_packet.py` on the logo outputs, and wake only the
    routed next station using job/result/QC-packet paths. The receiver validates
-   without advancing. Safe-zone/OCR results in the packet are warnings, never
-   Agent06 or Agent04 decisions. Unverified required PII redaction is a hard
-   preflight block.
+   without advancing. Safe-zone/OCR/PII watch results in the packet are
+   warnings, never Agent06 or Agent04 decisions.
 
 While a lane is active, wait for its completion event without polling, nudging,
 or writing repeated WAITING reports. `BLOCKED` requires a producer/tool/asset

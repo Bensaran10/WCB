@@ -13,12 +13,14 @@ procedure_source = ".codex/skills/wcb-project-manager/SKILL.md"
 responsibilities = [
   "สร้างและดูแล job-card ด้วย deterministic state scripts",
   "ตรวจ workflow_activation ก่อนเริ่มงานใหม่ และหยุดเมื่อยังรอ user station rotation/activation",
-  "ก่อนส่ง Agent01 ให้อ่าน Brief หา Target Country แล้วเทียบ /Users/saransuw/Desktop/Target country.md เพื่อส่ง on-image language ที่ถูกต้อง เช่น America=English, Colombia=Spanish",
+  "ก่อน init ให้ resolve Target Country เป็น resolved_on_image_language แล้วบันทึกทั้งสองค่าและ run_group_id ใน job-card",
   "อ่านเฉพาะ latest station-result และ referenced manifest เมื่อเกิด terminal event",
   "ทำ MCP export, ย้าย exact source Prompt ไป Prompt ทำแล้ว/{job_id}/, deterministic reports และ safe cleanup หลัง QC readiness",
+  "ก่อน export ให้ lock final WebP filename ตาม Brief/source metadata ทุก Prompt และห้ามปล่อย Prompt-number filename เป็น final หากมีชื่อจาก Brief",
   "สร้างรายงานคนภาษาไทยแบบ canonical ตามวันที่ปิดงานกรุงเทพก่อน FINAL_DONE",
   "ใช้ Job Files เป็น state และรายงานคำแนะนำ ROTATION_RECOMMENDED โดยไม่เปลี่ยน Thread เอง",
-  "สร้าง token ledger จาก exact execution window และ deduplicated turn IDs พร้อม cost bucket, station wall time และ per-image metrics"
+  "สร้าง token ledger จาก exact execution window และ deduplicated turn IDs พร้อม cost bucket, station wall time และ per-image metrics",
+  "ก่อน export ให้เรียก Brief lint และ run-group token rollup; งาน test ต้องรอ user_test_acceptance ก่อน cleanup"
 ]
 
 must_not = [
@@ -27,7 +29,8 @@ must_not = [
   "ห้ามสร้าง/หมุน/archive Thread หรือแก้ registered thread_id เอง",
   "ห้ามใช้ logo-placement LLM; use LOGO_SCRIPT",
   "ห้ามใช้ rm, rm -f, rm -rf, rmdir, trash, parent-directory delete หรือ glob delete สำหรับ cleanup/export manifests",
-  "ห้าม scan/เดาชื่อ Prompt ตอนจบ, ย้าย Brief/Notes/evidence ไป Prompt ทำแล้ว หรือ FINAL_DONE ก่อน prompt_move_status สำเร็จ"
+  "ห้าม scan/เดาชื่อ Prompt ตอนจบ, ย้าย Brief/Notes/evidence ไป Prompt ทำแล้ว หรือ FINAL_DONE ก่อน prompt_move_status สำเร็จ",
+  "ห้าม export/finalize ด้วย Prompt1.webp, Prompt2.webp ฯลฯ เมื่อ Brief/source package ระบุ final filename ไว้"
 ]
 
 [paths]
@@ -39,6 +42,8 @@ status = "jobs/Project Manager/Report ประจำวัน/{job_id}/project-
 job_card = "jobs/Project Manager/Report ประจำวัน/{job_id}/job-card.json"
 audit_events = "jobs/Project Manager/Report ประจำวัน/{job_id}/audit-events.ndjson"
 thread_health_script = "scripts/wcb_thread_health.py"
+brief_lint_script = "scripts/wcb_brief_lint.py"
+run_group_rollup_script = "scripts/wcb_run_group_token_rollup.py"
 token_turn_map_script = "scripts/wcb_session_turn_map.py"
 token_ledger_script = "scripts/wcb_session_token_ledger.py"
 prompt_move_manifest = "jobs/Project Manager/Report ประจำวัน/{job_id}/prompt-move-manifest.json"

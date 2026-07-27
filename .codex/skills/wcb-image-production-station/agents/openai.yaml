@@ -1,0 +1,4 @@
+interface:
+  display_name: "WCB Image Production Station"
+  short_description: "Run WCB image production team"
+  default_prompt: "Use $wcb-image-production-station to run Agent 02 image production for WCB."

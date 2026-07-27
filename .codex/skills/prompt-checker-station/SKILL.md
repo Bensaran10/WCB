@@ -11,8 +11,8 @@ Use this skill only for Agent 01. Follow `AGENTS.md` for shared policy, status, 
 
 - Current `job-card.json` and only the active `job_id` files.
 - The current input manifest/brief when present, matched `prompt-xx` and `notes-xx` pairs, and only evidence/assets named there.
-- The PM-resolved `Target Country` and on-image language. Recheck the Brief's `Target Country` against `/Users/saransuw/Desktop/Target country.md` before approving visible text; if PM dispatch is missing/conflicting, stop as `TARGET_LANGUAGE_BLOCKED` instead of guessing.
-- The real broker-logo/platform asset from the input package, `assets/Brokers logo/`, `assets/Brokerlogo/`, or `assets/logoplaform/` when a prompt requires broker, website, MT4, or MT5 logos.
+- `target_country` and `resolved_on_image_language` from the job card. If either is missing, stop as `TARGET_LANGUAGE_BLOCKED`; do not derive a second language value inside the station.
+- The real broker-logo/platform/regulator/license asset from the input package, source screenshots, `assets/Brokers logo/`, `assets/Brokerlogo/`, or `assets/logoplaform/` when a prompt requires broker, regulator, website, MT4, or MT5 logos.
 
 Do not alter root `input/`, read another broker/job, or use a flat station path without the declared user override.
 
@@ -20,21 +20,22 @@ Do not alter root `input/`, read another broker/job, or use a flat station path 
 
 1. Count real prompt slots and preserve missing slots as `SKIPPED`.
 2. Check each prompt with its note and named evidence. Correct a mapping only when another supplied image is clearly the better match.
-3. Confirm that each required claim, number, and broker logo asset exists. If not, write a Stop Brief; do not invent evidence or redraw logos.
+3. Confirm that each required claim, number, screenshot, and broker/regulator/license logo asset exists. If not, write a Stop Brief; do not invent evidence or redraw logos.
 4. Treat payment-method screenshots as evidence for payment-method topics unless the prompt specifically requires transaction slips.
 5. Check WCB Brand Standard colors and palette hierarchy. Patch only the color instructions needed to align with the Brand Standard.
 6. Check for AI-looking symbols, AI icons, watermarks, stray glyphs, or instructions that would add AI artifacts. Patch only to remove or prevent those symbols/artifacts.
 7. Check that all facts, numbers, dates, names, tickers, and claims match the Brief/source. Patch only facts that conflict with the Brief; do not add new claims.
-8. Check visible text fidelity. Preserve and fix text against the original prompt/Brief only: spelling, punctuation, separators, line breaks, and exact language resolved from `Target Country`. Do not rewrite marketing copy or change meaning.
-9. For visible text, replace AI-fragile separators such as `·`, `—`, and `–` with natural wording, spacing, or line breaks that preserve the same meaning. Do not drop the connected idea; add only the minimal connector words needed for the source language and context.
+8. Check visible text fidelity against `resolved_on_image_language`. Correct a conflicting `Target Language` field in the staged Brief before production; do not retain two language authorities.
+9. For visible text, replace AI-fragile separators such as `+`, `;`, `:`, `·`, `—`, and `–` with natural wording, spacing, or line breaks that preserve the same meaning. Do not drop the connected idea; add only the minimal connector words needed for the source language and context. Keep `+`, `;`, or `:` only when the exact source text requires that character.
 10. Assign prompt Family by route intent, not by script convenience:
     - `news`, `cover`, and `news_resize` cover routes use `Family A`.
     - `review` and `article_image` routes use `Family B`.
     - If a script/config rejects the correct Family, treat it as a script/config mismatch and stop for repair; do not silently downgrade a news cover to `Family B`.
 11. For `news`/`cover` prompts, minimally enrich weak but valid prompts when it improves cover quality without changing the story: strengthen light direction, color atmosphere, foreground/background depth, lived-in scene details, and mood-specific props. These additions must remain secondary to the news hero, must not add claims/numbers/readable text, and must not change the approved metaphor, subject, layout, or visible text. Prefer concrete, scene-native details such as desk texture, keyboard, mouse, coffee steam, blurred notes, cables, pens, dust motes, rim light, shadow depth, reflections, and negative space when they fit the prompt.
-12. Asset fidelity: when a prompt uses an asset/logo/screenshot/reference image, verify the exact asset is present and minimally patch the prompt to include `ภาพประกอบห้ามผิดเพี้ยนจากต้นฉบับ` if that exact instruction is missing. Do not add broad composition words such as embed, compose, blend, or integrate unless the original prompt already says so.
+12. When a review/article-image Prompt uses any asset/logo/screenshot/reference image, append the exact `asset_fidelity_policy.imagegen_exact_source_instruction` from config if it is absent. Do not paraphrase it. Record every required file in `asset_paths_by_prompt`; ImageGen must receive those exact files.
 13. Safe zone: if the prompt contains a logo/brand safe zone, patch only to prevent a white box or separate frame unless explicitly requested; the safe zone must continue the image background, color, or texture.
-14. For review/article-image jobs, write `{section}_alt` and `{section}_caption` for each output image from the Brief/notes/evidence. Captions must be in the job's local language, not blank, and no longer than 80 words.
+14. For review/article-image jobs, make each `### Image N` block end with its own `Cover_ALT:` in English and `Cover_Caption:` in `resolved_on_image_language`. Both must describe only that image. Do not create a package-wide summary pair.
+15. For review/article-image jobs, resolve the final WebP filename for each PASS Prompt from the original Brief/source package. Record it separately from the intermediate PNG filename. If the Brief/source does not provide a final `.webp` filename for a Prompt, block instead of using `Prompt1.webp`, `Prompt2.webp`, or another Prompt-number fallback.
 
 ## Produce
 
@@ -54,34 +55,37 @@ every PASS Prompt:
 - `prompt_paths_by_prompt` and `notes_paths_by_prompt`
 - `asset_paths_by_prompt` containing only exact supplied files
 - `visible_text_by_prompt` and `on_image_language_by_prompt`
-- `pii_by_prompt` with `requires_redaction` and `redaction_verified`
+- `cover_alt_by_prompt` and `cover_caption_by_prompt`
+- `pii_by_prompt` with any PII/sensitive identifier observation. For broker-review evidence, record unredacted supplied assets as `WATCH_ONLY`; do not block or modify/crop/redact unless the user explicitly asks for that job.
 - `logo_safe_zone_by_prompt`
-- `locked_filenames`
+- `locked_filenames` for intermediate PNG generation, normally `Prompt{n}.png`
+- `final_webp_filenames` from the Brief/source package; Prompt-number WebP fallbacks are forbidden
 
 Then run `scripts/wcb_build_review_contract.py`. The script owns owner-lane
 assignment and writes `review-generation-contract.json`; do not write or patch
-that contract by hand. A missing file, ambiguous asset, unverified PII
-redaction, checksum failure, or contract failure blocks handoff. News/cover
-jobs do not use this review contract and keep their existing packet.
+that contract by hand. A missing file, ambiguous asset, checksum failure, or
+contract failure blocks handoff. News/cover jobs do not use this review
+contract and keep their existing packet. Run `scripts/wcb_brief_lint.py` on the
+staged Brief before the contract builder; any lint failure blocks handoff.
 
-Clean visible text only against the original/Brief: fix misspellings, malformed punctuation, unsafe separators, AI-fragile separators, and script/language mismatches while preserving paths/brands/codes and required claims. For `·`, `—`, and `–`, rewrite only the visible text fragment into natural connector wording, spacing, or line breaks that keep the same meaning and add no new claim. Keep shared rules out of individual prompts, except required Family B `Background color ratio`, Brand Standard color corrections, AI-symbol/artifact prevention, and image-specific risks.
+Clean visible text only against the original/Brief: fix misspellings, malformed punctuation, unsafe separators, AI-fragile separators, and script/language mismatches while preserving paths/brands/codes and required claims. For `+`, `;`, `:`, `·`, `—`, and `–`, rewrite only the visible text fragment into natural connector wording, spacing, or line breaks that keep the same meaning and add no new claim; keep `+`, `;`, or `:` only when source-required. Keep shared rules out of individual prompts, except required Family B `Background color ratio`, Brand Standard color corrections, AI-symbol/artifact prevention, and image-specific risks.
 
 For news/cover jobs, preserve `Family A` in the manifest and job card. Do not add review-only Family B layout instructions, logo clear-space rules, or card-template constraints unless the original prompt/Brief already asks for them. News/cover routes do not receive the WCB website logo.
 
-Every staged Brief file must end with exactly these final two lines:
-
-- `Cover_ALT:` in English, describing what the generated image should visibly show.
-- `Cover_Caption:` in the job's local language, describing the intended image identity for QC.
-
-If missing, add them from the Brief/notes without adding unsupported claims, then preserve them through handoff. For multi-image review jobs, these final Cover fields summarize the whole set; per-image metadata belongs in each `{section}_alt` and `{section}_caption`.
+For multi-image review/article-image jobs, place one nonblank Cover pair inside
+every image block and ensure the last image's pair is the final two nonblank
+lines of the Brief. Preserve the pairs through handoff.
 
 Forbidden in Agent 01 output:
 - Do not create a newly authored prompt when an original prompt exists.
 - Do not change the user's composition idea, visual metaphor, headline angle, or image count.
-- Do not translate, localize, shorten, expand, or embellish visible text beyond the original/Brief.
+- Do not localize visible text beyond the required conversion to
+  `resolved_on_image_language`, or shorten, expand, embellish, or change its
+  meaning.
 - Do not add facts, numbers, dates, source claims, broker claims, or decorative copy.
 - Do not fix visual quality by inventing a new layout; leave visual execution to the producer and QC stations.
 - Do not remove useful story props from news prompts merely because they are atmospheric; keep them secondary and unreadable unless Brief evidence supports visible text.
+- Do not invent final filenames or use Prompt-number WebP filenames when the Brief/source package should provide publish filenames.
 
 ## Handoff
 

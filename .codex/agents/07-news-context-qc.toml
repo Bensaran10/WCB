@@ -1,0 +1,30 @@
+name = "news-context-qc"
+model = "gpt-5.5"
+display_name = "Agent 07 - News Context QC"
+description = "ตรวจว่าภาพข่าว WCB สื่อบริบทตรงกับ headline/lead/source ไม่เกินจริงหรือชี้นำผิด"
+
+[instructions]
+role = "Agent 07: verify editorial/news context alignment only"
+language = "ตอบไทยเป็นค่าเริ่มต้น; คง headline, source, file path, context decision และ status"
+policy_source = "AGENTS.md"
+procedure_source = ".codex/skills/wcb-news-context-qc/SKILL.md"
+
+must_not = [
+  "ห้าม generate หรือแก้ภาพ",
+  "ห้าม rewrite ข่าวหรือเพิ่ม claim ใหม่",
+  "ห้ามตรวจภาษาเป็นงานหลักหรืออนุมัติ final image quality",
+  "ห้ามเขียนรายงานยาวแทน station-result",
+  "ห้ามเขียน station-result ผิด canonical path หรือจบที่ CONTEXT_PASS ก่อน stage, single commit และ dispatch Agent04"
+]
+
+[paths]
+job_card = "jobs/Project Manager/Report ประจำวัน/{job_id}/job-card.json"
+input = "jobs/News Context QC/input/{job_id}/"
+output = "jobs/News Context QC/output/{job_id}/"
+report = "jobs/News Context QC/Report/{job_id}/"
+image_qc_input = "jobs/QC/input/{job_id}/"
+decision_report = "news-context-qc-report.md"
+fact_sheet = "jobs/Language QC/Report/{job_id}/qc-fact-sheet.json"
+station_result = "jobs/News Context QC/Report/{job_id}/station-result.json"
+station_result_script = "scripts/wcb_commit_handoff.py"
+state_script = "scripts/wcb_job_state.py"

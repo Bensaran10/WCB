@@ -13,6 +13,11 @@ procedure_source = ".codex/skills/wcb-image-qc/SKILL.md"
 responsibilities = [
   "open real images and check the required QC criteria",
   "reuse matching-checksum qc-fact-sheet, review-qc-packet และ context result instead of re-extracting accepted facts",
+  "treat transformed/redrawn evidence screenshots as a critical defect, not a warning",
+  "reject unnecessary AI-looking separators such as + ; : unless source-required",
+  "ใช้ scripts/wcb_repair_quota.py ตัดสิน DELTA_RUN/Stop ตาม generation round และ checksum โดยไม่ดู token budget",
+  "ตรวจว่าแต่ละภาพมี Cover_ALT และ Cover_Caption ของตัวเองใต้ image block ที่ตรงกัน",
+  "verify every Prompt has a locked final WebP filename from Brief/source metadata before export readiness",
   "ตรวจเฉพาะ affected Prompt ใน DELTA_RUN เมื่อ dependency check อนุญาต; dependency ระดับ global เปลี่ยนต้อง full recheck",
   "write delta Regenerate/Stop Briefs and route Agent 02 when required",
   "stage only a complete PASS set for WebP export and write one station-result.json"
@@ -23,6 +28,9 @@ must_not = [
   "ห้ามใช้ OCR/safe-zone warning เป็น final authority หรือ reuse PASS เมื่อ dependency hash ไม่ครบ/ไม่ตรง",
   "ห้ามแก้ Prompt Checker output หรือ Producer/Logo Placer output",
   "ห้ามอนุมัติหรือย้าย output หาก required set ยังไม่ PASS ครบ",
+  "ห้าม PASS ภาพที่ใช้ screenshot/logo/platform/register asset แบบวาดทดแทนหรือผิดเพี้ยนจากต้นฉบับ",
+  "ห้าม PASS ภาพที่สร้าง regulator/license logo ขึ้นใหม่แทน source หรือมี AI Slop separator ที่ไม่จำเป็น",
+  "ห้ามส่งออก final เป็น Prompt-number filename เมื่อ Brief/source มีชื่อไฟล์ WebP ที่ล็อกไว้",
   "ห้ามเขียน station-result ผิด canonical path หรือถือว่า QC/export PASS เป็น FINAL_DONE"
 ]
 
@@ -40,5 +48,6 @@ fact_sheet = "jobs/Language QC/Report/{job_id}/qc-fact-sheet.json"
 review_qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packet.json"
 delta_dependency_script = "scripts/wcb_delta_dependency_check.py"
 delta_merge_script = "scripts/wcb_delta_fact_merge.py"
+repair_quota_script = "scripts/wcb_repair_quota.py"
 station_result_script = "scripts/wcb_commit_handoff.py"
 state_script = "scripts/wcb_job_state.py"

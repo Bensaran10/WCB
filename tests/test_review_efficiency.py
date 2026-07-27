@@ -16,6 +16,13 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
 JOB_ID = "test_review_job"
 WORKFLOW = "2026.test.1"
+FIDELITY_INSTRUCTION = (
+    "Use every attached source image exactly as provided and preserve it 100% "
+    "identical to the original. Do not redraw, recreate, regenerate, stylize, "
+    "retouch, reinterpret, replace, or modify any logo, text, number, color, "
+    "proportion, UI element, or layout inside the attached image. Only scale "
+    "and place the original attached image within the final composition."
+)
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -62,7 +69,21 @@ class ReviewFixture:
         self.logo_asset.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGBA", (50, 20), (20, 39, 31, 255)).save(self.logo_asset)
         self.brief.parent.mkdir(parents=True, exist_ok=True)
-        self.brief.write_text("brief", encoding="utf-8")
+        brief_lines = [
+            "Target Language: English | Target Country: America",
+            "",
+        ]
+        for number in range(1, prompts + 1):
+            brief_lines.extend([
+                f"### Image {number}",
+                "",
+                f"Content: test image {number}",
+                "",
+                f"Cover_ALT: Test image {number} with supplied evidence.",
+                f"Cover_Caption: Test image {number} with supplied evidence.",
+                "",
+            ])
+        self.brief.write_text("\n".join(brief_lines).rstrip() + "\n", encoding="utf-8")
         self.style.write_text("style", encoding="utf-8")
 
         self.config = {
@@ -72,6 +93,17 @@ class ReviewFixture:
                 "contract_path": "jobs/Prompt checker/output/{job_id}/review-generation-contract.json",
                 "registered_lanes": ["Agent02A", "Agent02B", "Agent02C"],
                 "owner_assignment": "stable_contiguous_balanced",
+            },
+            "asset_fidelity_policy": {
+                "imagegen_exact_source_instruction": FIDELITY_INSTRUCTION,
+            },
+            "pii_policy": {
+                "block_only_secret_types": [
+                    "password",
+                    "api_key",
+                    "private_key",
+                    "authentication_secret",
+                ],
             },
             "registered_station_tasks": {
                 lane: {"thread_id": f"thread-{lane}"}
@@ -106,6 +138,9 @@ class ReviewFixture:
                 "job_id": JOB_ID,
                 "job_type": "review",
                 "workflow_version": WORKFLOW,
+                "run_group_id": "test_run_group",
+                "target_country": "America",
+                "resolved_on_image_language": "English",
                 "required_set": self.required,
             },
         )
@@ -116,9 +151,12 @@ class ReviewFixture:
             "asset_paths_by_prompt": {},
             "visible_text_by_prompt": {},
             "on_image_language_by_prompt": {},
+            "cover_alt_by_prompt": {},
+            "cover_caption_by_prompt": {},
             "pii_by_prompt": {},
             "logo_safe_zone_by_prompt": {},
             "locked_filenames": {},
+            "final_webp_filenames": {},
             "family_by_prompt": {},
         }
         for prompt in self.required:
@@ -127,7 +165,10 @@ class ReviewFixture:
             prompt_file = source_dir / "prompt.md"
             notes_file = source_dir / "notes.md"
             asset_file = source_dir / "asset.png"
-            prompt_file.write_text(f"prompt {prompt}", encoding="utf-8")
+            prompt_file.write_text(
+                f"prompt {prompt}\n\n{FIDELITY_INSTRUCTION}\n",
+                encoding="utf-8",
+            )
             notes_file.write_text(f"notes {prompt}", encoding="utf-8")
             Image.new("RGB", (20, 20), (200, int(prompt[6:]), 20)).save(asset_file)
             maps["prompt_paths_by_prompt"][prompt] = str(prompt_file.relative_to(root))
@@ -135,12 +176,19 @@ class ReviewFixture:
             maps["asset_paths_by_prompt"][prompt] = [str(asset_file.relative_to(root))]
             maps["visible_text_by_prompt"][prompt] = [f"TEXT {prompt}"]
             maps["on_image_language_by_prompt"][prompt] = "English"
+            maps["cover_alt_by_prompt"][prompt] = (
+                f"Test image {prompt[6:]} with supplied evidence."
+            )
+            maps["cover_caption_by_prompt"][prompt] = (
+                f"Test image {prompt[6:]} with supplied evidence."
+            )
             maps["pii_by_prompt"][prompt] = {
                 "requires_redaction": False,
                 "redaction_verified": False,
             }
             maps["logo_safe_zone_by_prompt"][prompt] = {"text_bbox": [0, 0, 700, 200]}
             maps["locked_filenames"][prompt] = f"{prompt}.png"
+            maps["final_webp_filenames"][prompt] = f"{JOB_ID}_{prompt.lower()}_brief.webp"
             maps["family_by_prompt"][prompt] = "Family B"
         self.manifest = {
             "job_id": JOB_ID,
@@ -195,6 +243,11 @@ class ReviewFixture:
                 "alternate_created": False,
                 "multi_candidate_canvas": False,
                 "single_full_frame": True,
+                "generation_tool": "imagegen",
+                "other_composition_tools_used": False,
+                "attached_asset_sha256s": [
+                    asset["sha256"] for asset in contract["items"][prompt]["assets"]
+                ],
                 "output_file": f"{prompt}.png",
             }
         accounting_path = self.root / "accounting.json"
@@ -281,6 +334,9 @@ class ReviewFixture:
                 raise AssertionError("owner mismatch in fixture")
             if any(not value for value in dependencies.values()):
                 raise AssertionError(f"missing dependency for {prompt}")
+            expected_final = contract["items"][prompt]["final_webp_filename"]
+            if packet["items"][prompt]["final_webp_filename"] != expected_final:
+                raise AssertionError("final WebP filename missing from QC packet")
 
 
 class ReviewEfficiencyTests(unittest.TestCase):
@@ -321,7 +377,7 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 )
                 self.assertFalse((packet_path.parent / "job-card.json").exists())
 
-    def test_unverified_pii_blocks_contract(self) -> None:
+    def test_unverified_pii_is_watch_only_not_contract_blocker(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = ReviewFixture(Path(directory), prompts=1)
             fixture.manifest["pii_by_prompt"]["Prompt1"] = {
@@ -329,9 +385,169 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "redaction_verified": False,
             }
             write_json(fixture.manifest_path, fixture.manifest)
+            result = fixture.build_contract()
+            self.assertEqual(json.loads(result.stdout)["status"], "PASS")
+            contract = json.loads(fixture.contract_path.read_text(encoding="utf-8"))
+            pii = contract["items"]["Prompt1"]["pii"]
+            self.assertEqual(pii["watch_status"], "WATCH_ONLY")
+            self.assertEqual(pii["source_asset_action"], "USE_AS_SUPPLIED")
+
+    def test_pii_blocks_only_real_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            fixture.manifest["pii_by_prompt"]["Prompt1"] = {
+                "contains_sensitive_identifiers": True,
+                "detected_secret_types": ["api_key"],
+                "source_asset_action": "USE_AS_SUPPLIED",
+            }
+            write_json(fixture.manifest_path, fixture.manifest)
             result = fixture.build_contract(expected=1)
             self.assertIn("PII_PREFLIGHT_BLOCKED", result.stderr)
-            self.assertFalse(fixture.contract_path.exists())
+            self.assertIn("api_key", result.stderr)
+
+    def test_final_webp_filename_is_required_and_not_prompt_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            del fixture.manifest["final_webp_filenames"]
+            write_json(fixture.manifest_path, fixture.manifest)
+            result = fixture.build_contract(expected=1)
+            self.assertIn("final WebP filename is missing", result.stderr)
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            fixture.manifest["final_webp_filenames"]["Prompt1"] = "Prompt1.webp"
+            write_json(fixture.manifest_path, fixture.manifest)
+            result = fixture.build_contract(expected=1)
+            self.assertIn("not Prompt-number fallback", result.stderr)
+
+    def test_asset_prompt_requires_exact_imagegen_fidelity_instruction(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            prompt_path = fixture.root / fixture.manifest["prompt_paths_by_prompt"]["Prompt1"]
+            prompt_path.write_text("prompt without source fidelity rule\n", encoding="utf-8")
+            result = fixture.build_contract(expected=1)
+            self.assertIn("missing exact imagegen source-fidelity instruction", result.stderr)
+
+    def test_brief_lint_requires_clean_language_and_cover_pair_per_image(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=2)
+            result = run_script(
+                "wcb_brief_lint.py",
+                "--brief",
+                str(fixture.brief),
+                "--job-card",
+                str(fixture.card_path),
+            )
+            self.assertEqual(json.loads(result.stdout)["status"], "PASS")
+
+            broken = fixture.brief.read_text(encoding="utf-8")
+            broken = broken.replace("Target Language: English", "Target Language: Chinese")
+            broken = broken.replace(
+                "Cover_Caption: Test image 2 with supplied evidence.",
+                "โ”",
+            )
+            fixture.brief.write_text(broken, encoding="utf-8")
+            result = run_script(
+                "wcb_brief_lint.py",
+                "--brief",
+                str(fixture.brief),
+                "--job-card",
+                str(fixture.card_path),
+                expected=2,
+            )
+            codes = {issue["code"] for issue in json.loads(result.stdout)["issues"]}
+            self.assertIn("BRIEF_MOJIBAKE", codes)
+            self.assertIn("TARGET_LANGUAGE_CONFLICT", codes)
+            self.assertIn("COVER_CAPTION_INVALID", codes)
+
+    def test_repair_quota_uses_two_repairs_independent_of_token_cost(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            card_path = root / "job-card.json"
+            config_path = root / "config.json"
+            write_json(config_path, {"quality": {"max_regenerate_rounds": 2}})
+            write_json(
+                card_path,
+                {
+                    "job_id": JOB_ID,
+                    "required_set": ["Prompt1"],
+                    "state": {
+                        "facts": {
+                            "token_model_calls": 9999,
+                            "token_cost_thb": 9999,
+                        }
+                    },
+                },
+            )
+            decisions = []
+            for generation_round, character in ((0, "a"), (1, "b"), (2, "c")):
+                result = run_script(
+                    "wcb_repair_quota.py",
+                    "fail",
+                    "--job-card",
+                    str(card_path),
+                    "--prompt",
+                    "Prompt1",
+                    "--generation-round",
+                    str(generation_round),
+                    "--image-sha256",
+                    character * 64,
+                    "--config",
+                    str(config_path),
+                )
+                decisions.append(json.loads(result.stdout))
+            self.assertEqual(
+                [row["status"] for row in decisions],
+                ["DELTA_RUN_ALLOWED", "DELTA_RUN_ALLOWED", "STOP_BRIEF_REQUIRED"],
+            )
+            self.assertEqual(decisions[0]["next_repair_round"], 1)
+            self.assertEqual(decisions[1]["next_repair_round"], 2)
+            self.assertFalse(decisions[1]["token_or_call_budget_considered"])
+            duplicate = run_script(
+                "wcb_repair_quota.py",
+                "fail",
+                "--job-card",
+                str(card_path),
+                "--prompt",
+                "Prompt1",
+                "--generation-round",
+                "1",
+                "--image-sha256",
+                "b" * 64,
+                "--config",
+                str(config_path),
+            )
+            self.assertEqual(json.loads(duplicate.stdout)["idempotency"], "ALREADY_RECORDED")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            card_path = root / "job-card.json"
+            config_path = root / "config.json"
+            write_json(config_path, {"quality": {"max_regenerate_rounds": 2}})
+            write_json(
+                card_path,
+                {
+                    "job_id": JOB_ID,
+                    "required_set": ["Prompt1"],
+                    "state": {"facts": {}},
+                },
+            )
+            skipped = run_script(
+                "wcb_repair_quota.py",
+                "fail",
+                "--job-card",
+                str(card_path),
+                "--prompt",
+                "Prompt1",
+                "--generation-round",
+                "2",
+                "--image-sha256",
+                "d" * 64,
+                "--config",
+                str(config_path),
+                expected=1,
+            )
+            self.assertIn("was not authorized", skipped.stderr)
 
     def test_qc_packet_and_delta_dependency_modes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -488,6 +704,22 @@ class ReviewEfficiencyTests(unittest.TestCase):
             self.assertEqual(payload["stations"][0]["system_error_events"], 0)
             self.assertEqual(before, config_path.read_bytes())
 
+    def test_rule_update_prefers_sync_and_keeps_thread_hygiene(self) -> None:
+        config = json.loads((REPO / "config/wcb_factory.json").read_text(encoding="utf-8"))
+        policy = config["context_policy"]
+        hygiene = policy["thread_hygiene"]
+        self.assertTrue(policy["rule_sync_preferred_when_safe"])
+        self.assertEqual(
+            policy["thread_rotation"],
+            "conditional_on_health_major_change_or_user_command",
+        )
+        self.assertIn("context_over_threshold", policy["thread_rotation_required_change_classes"])
+        self.assertIn("role_ownership_change", policy["thread_rotation_required_change_classes"])
+        self.assertTrue(hygiene["archive_replaced_thread_after_new_standby"])
+        self.assertTrue(hygiene["archive_mistaken_new_thread_immediately"])
+        self.assertTrue(hygiene["rotate_only_affected_stations"])
+        self.assertEqual(hygiene["active_thread_authority"], "config/wcb_factory.json")
+
     def test_token_ledger_deduplicates_turns_and_uses_exact_window(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -576,11 +808,61 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "2",
             )
             summary = json.loads(summary_json.read_text(encoding="utf-8"))
+            self.assertEqual(summary["run_group_id"], JOB_ID)
             self.assertEqual(summary["unique_turn_count"], 1)
             self.assertEqual(summary["deduplicated_turn_ids"], [turn_id])
             self.assertEqual(summary["tokens"]["input_tokens"], 100)
             self.assertEqual(summary["cost_buckets"]["delta_repair"]["turns"], 1)
             self.assertEqual(summary["station_wall_time_seconds"], 2.0)
+
+    def test_run_group_rollup_includes_blocked_and_successful_jobs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            group = "request-cxm-test"
+            paths = []
+            for index, values in enumerate(((23, 4_148_205, 132.79, 0), (409, 54_391_226, 1554.86, 8)), 1):
+                calls, total_tokens, cost, images = values
+                path = root / f"summary-{index}.json"
+                write_json(
+                    path,
+                    {
+                        "job_id": f"job-{index}",
+                        "run_group_id": group,
+                        "status": "BLOCKED" if index == 1 else "FINAL_DONE",
+                        "model_calls": calls,
+                        "token_cost_thb": cost,
+                        "known_total_cost_thb": cost,
+                        "final_images": images,
+                        "tokens": {
+                            "input_tokens": total_tokens,
+                            "cached_input_tokens": 0,
+                            "uncached_input_tokens": total_tokens,
+                            "output_tokens": 0,
+                            "reasoning_output_tokens": 0,
+                            "total_tokens": total_tokens,
+                        },
+                        "image_generation": {"calls": images, "cost_thb": None},
+                    },
+                )
+                paths.append(path)
+            output_json = root / "group.json"
+            arguments = [
+                "--run-group-id",
+                group,
+                "--output-md",
+                str(root / "group.md"),
+                "--output-json",
+                str(output_json),
+            ]
+            for path in paths:
+                arguments.extend(["--summary-json", str(path)])
+            run_script("wcb_run_group_token_rollup.py", *arguments)
+            rollup = json.loads(output_json.read_text(encoding="utf-8"))
+            self.assertEqual(rollup["job_count"], 2)
+            self.assertEqual(rollup["totals"]["model_calls"], 432)
+            self.assertEqual(rollup["totals"]["total_tokens"], 58_539_431)
+            self.assertEqual(rollup["totals"]["known_total_cost_thb"], 1687.65)
+            self.assertEqual(rollup["delivered_images"], 8)
 
     def test_cancelled_cleanup_accepts_exact_job_path_and_rejects_parent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -633,6 +915,67 @@ class ReviewEfficiencyTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(result.stdout)["results"][0]["status"], "rejected")
 
+    def test_test_run_cleanup_waits_for_user_acceptance(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            card_path = (
+                root
+                / "jobs/Project Manager/Report ประจำวัน"
+                / JOB_ID
+                / "job-card.json"
+            )
+            card = {
+                "job_id": JOB_ID,
+                "test_run": True,
+                "state": {"status": "TEST_DELIVERED_PENDING_USER_REVIEW", "facts": {}},
+            }
+            write_json(card_path, card)
+            target = root / "jobs/Image Producer/output" / JOB_ID
+            target.mkdir(parents=True)
+            result = run_script(
+                "wcb_safe_cleanup.py",
+                "--job-id",
+                JOB_ID,
+                "--root",
+                str(root),
+                "--paths",
+                str(target),
+                "--job-card",
+                str(card_path),
+                expected=2,
+            )
+            self.assertEqual(json.loads(result.stdout)["status"], "TEST_CLEANUP_BLOCKED")
+            self.assertTrue(target.exists())
+            final_dir = root / "output" / "20260727" / "test" / JOB_ID
+            final_dir.mkdir(parents=True)
+            final_webp = final_dir / "final.webp"
+            final_brief = final_dir / "brief.md"
+            token_archive = root / "โทเคนรายงาน" / JOB_ID / f"{JOB_ID}.md"
+            final_webp.write_bytes(b"webp")
+            final_brief.write_text("brief", encoding="utf-8")
+            token_archive.parent.mkdir(parents=True)
+            token_archive.write_text("token", encoding="utf-8")
+            card["state"]["status"] = "FINALIZING"
+            card["state"]["facts"]["user_test_acceptance"] = True
+            card["state"]["facts"].update({
+                "final_webp": str(final_webp),
+                "final_brief": str(final_brief),
+                "token_report_archive_path": str(token_archive),
+            })
+            write_json(card_path, card)
+            run_script(
+                "wcb_safe_cleanup.py",
+                "--job-id",
+                JOB_ID,
+                "--root",
+                str(root),
+                "--paths",
+                str(target),
+                "--job-card",
+                str(card_path),
+            )
+            self.assertFalse(target.exists())
+
     def test_pending_activation_blocks_new_dispatch_and_news_route_is_unchanged(self) -> None:
         config = json.loads((REPO / "config/wcb_factory.json").read_text(encoding="utf-8"))
         pending_config = copy.deepcopy(config)
@@ -664,6 +1007,8 @@ class ReviewEfficiencyTests(unittest.TestCase):
             ],
         )
         self.assertNotIn("news", config["review_efficiency"]["job_types"])
+        self.assertEqual(config["workflow_activation"]["status"], "PENDING_RULE_SYNC")
+        self.assertFalse(config["workflow_activation"]["new_job_dispatch_allowed"])
         agent05 = (REPO / ".codex/agents/05-news-cover-producer.toml").read_text(encoding="utf-8")
         self.assertNotIn("wcb_review_controller", agent05)
 

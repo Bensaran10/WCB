@@ -221,6 +221,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
     lines = [
         f"# Token Summary - {summary['job_id']}",
         "",
+        f"- Run group: {summary['run_group_id']}",
         f"- Status: {summary['status']}",
         f"- Ledger mode: {summary['ledger_mode']}",
         f"- Execution window: {summary['execution_window']['after']} → {summary['execution_window']['before']}",
@@ -291,6 +292,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job-id", required=True)
+    parser.add_argument("--run-group-id")
     parser.add_argument("--session-map", required=True)
     parser.add_argument("--turn-id-map", required=True)
     parser.add_argument("--cost-bucket-map", default="{}")
@@ -439,6 +441,7 @@ def main() -> int:
     summary = {
         "schema_version": 2,
         "job_id": args.job_id,
+        "run_group_id": args.run_group_id or args.job_id,
         "status": args.status,
         "token_ledger_status": "RECORDED" if complete else "INCOMPLETE_TURN_MAP",
         "job_type": args.job_type,

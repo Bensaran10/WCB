@@ -137,6 +137,35 @@ def validate_cancelled_cleanup(job_id: str, card_path: Path) -> None:
         raise ValueError("cancelled cleanup requires recorded user override")
 
 
+def validate_working_cleanup(root: Path, job_id: str, card_path: Path) -> None:
+    card = json.loads(card_path.read_text(encoding="utf-8"))
+    if card.get("job_id") != job_id:
+        raise ValueError("working cleanup job-card mismatch")
+    state = card.get("state", {})
+    facts = state.get("facts", {})
+    if state.get("status") != "FINALIZING":
+        raise ValueError("working cleanup requires FINALIZING")
+    final_brief = resolve_recorded(root, facts.get("final_brief"))
+    token_archive = resolve_recorded(root, facts.get("token_report_archive_path"))
+    raw_webps = facts.get("final_webps")
+    webps = [resolve_recorded(root, raw) for raw in raw_webps] if isinstance(raw_webps, list) else []
+    if not webps:
+        webps = [resolve_recorded(root, facts.get("final_webp"))]
+    if final_brief is None or not final_brief.is_file():
+        raise ValueError("working cleanup requires final Brief")
+    if token_archive is None or not token_archive.is_file():
+        raise ValueError("working cleanup requires archived token report")
+    if not webps or any(path is None or not path.is_file() for path in webps):
+        raise ValueError("working cleanup requires every final WebP")
+    if card.get("source_folder") and facts.get("prompt_move_status") not in {
+        "MOVED",
+        "ALREADY_DONE",
+    }:
+        raise ValueError("working cleanup requires completed source-package move")
+    if card.get("test_run") is True and facts.get("user_test_acceptance") is not True:
+        raise ValueError("working cleanup requires user_test_acceptance=true")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Safely delete exact WCB job-scoped paths.")
     parser.add_argument("--job-id", required=True)
@@ -149,8 +178,43 @@ def main() -> int:
     args = parser.parse_args()
 
     root = Path(args.root)
+    if not args.job_card:
+        raise SystemExit("all cleanup modes require --job-card")
+    general_card_path = Path(args.job_card)
+    if not general_card_path.is_absolute():
+        general_card_path = root / general_card_path
+    general_card = json.loads(general_card_path.read_text(encoding="utf-8"))
+    if general_card.get("job_id") != args.job_id:
+        raise SystemExit("cleanup job-card mismatch")
+    general_facts = general_card.get("state", {}).get("facts", {})
+    if (
+        not args.dry_run
+        and not args.cancelled_cleanup
+        and general_card.get("test_run") is True
+        and general_facts.get("user_test_acceptance") is not True
+    ):
+        print(json.dumps({
+            "job_id": args.job_id,
+            "status": "TEST_CLEANUP_BLOCKED",
+            "reason": "test job requires user_test_acceptance=true",
+        }, ensure_ascii=False, indent=2))
+        return 2
     if args.terminal_cleanup and args.cancelled_cleanup:
         raise SystemExit("choose only one cleanup mode")
+    if not args.dry_run and not args.terminal_cleanup and not args.cancelled_cleanup:
+        try:
+            validate_working_cleanup(
+                root.resolve(),
+                args.job_id,
+                general_card_path.resolve(),
+            )
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(json.dumps({
+                "job_id": args.job_id,
+                "status": "WORKING_CLEANUP_BLOCKED",
+                "reason": str(exc),
+            }, ensure_ascii=False, indent=2))
+            return 2
     if args.terminal_cleanup:
         if not args.job_card:
             raise SystemExit("--terminal-cleanup requires --job-card")

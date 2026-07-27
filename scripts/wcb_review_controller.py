@@ -226,20 +226,29 @@ def prepare(
                 "prompt": prompt,
                 "family": item["family"],
                 "locked_filename": item["locked_filename"],
+                "final_webp_filename": item["final_webp_filename"],
                 "visible_text": item["visible_text"],
                 "on_image_language": item["on_image_language"],
+                "cover_alt": item["cover_alt"],
+                "cover_caption": item["cover_caption"],
                 "pii": item["pii"],
                 "logo_safe_zone": item["logo_safe_zone"],
                 "prompt_file": staged_prompt,
                 "notes_file": staged_notes,
                 "assets": staged_assets,
                 "imagegen_contract": {
+                    "generation_tool": "imagegen",
                     "calls": 1,
                     "returned_images": 1,
                     "standalone_full_frame": True,
                     "variants": False,
                     "previews": False,
                     "contact_sheet": False,
+                    "other_composition_tools_allowed": False,
+                    "exact_source_instruction": item["imagegen_exact_source_instruction"],
+                    "required_attached_asset_sha256s": [
+                        asset["sha256"] for asset in staged_assets
+                    ],
                 },
             }
         packet = {
@@ -318,6 +327,8 @@ def collect(
         "alternate_created": False,
         "multi_candidate_canvas": False,
         "single_full_frame": True,
+        "generation_tool": "imagegen",
+        "other_composition_tools_used": False,
     }
     files: dict[str, Any] = {}
     normalized_accounting: dict[str, Any] = {}
@@ -328,6 +339,14 @@ def collect(
         for key, required_value in exact.items():
             if type(entry.get(key)) is not type(required_value) or entry.get(key) != required_value:
                 raise ValueError(f"{prompt}: {key} must equal {required_value!r}")
+        expected_asset_hashes = [
+            asset["sha256"] for asset in contract["items"][prompt].get("assets", [])
+        ]
+        attached_asset_hashes = entry.get("attached_asset_sha256s")
+        if attached_asset_hashes != expected_asset_hashes:
+            raise ValueError(
+                f"{prompt}: attached_asset_sha256s must exactly match packet assets"
+            )
         if entry.get("owner_lane") != contract["owner_by_prompt"][prompt]:
             raise ValueError(f"{prompt}: owner lane mismatch")
         filename = contract["items"][prompt]["locked_filename"]
@@ -358,6 +377,10 @@ def collect(
         "required_set": required,
         "owner_by_prompt": contract["owner_by_prompt"],
         "generation_accounting": normalized_accounting,
+        "final_webp_filenames": {
+            prompt: contract["items"][prompt]["final_webp_filename"]
+            for prompt in required
+        },
         "files": files,
     }
     production_path = report_dir / "production-manifest.json"

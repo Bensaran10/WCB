@@ -11,7 +11,7 @@ Use this skill only for Agent 06. It is mandatory for `review`, `article_image`,
 
 - Current job card and latest routed Logo Script or Resize Script result.
 - Images staged in `jobs/Language QC/input/{job_id}/`.
-- The approved visible text, `on_image_language`, source wording, manifest, and any `FIX_TEXT` instruction.
+- The approved visible text, job-card `resolved_on_image_language`, source wording, manifest, and any `FIX_TEXT` instruction. A different station-local language value is a blocker.
 - For review/article-image, `review-qc-packet.json`, including exact image
   checksums and prepared crops. Treat OCR and safe-zone fields as hints only.
 
@@ -19,13 +19,14 @@ Use this skill only for Agent 06. It is mandatory for `review`, `article_image`,
 
 Open the actual image files. Check:
 
-- Text language matches `on_image_language`.
+- Text language matches `resolved_on_image_language`.
 - Exact required wording is preserved.
 - Thai tone marks, accents, punctuation, spacing, and line breaks are readable.
 - English grammar and capitalization are acceptable when English is requested.
 - No mojibake, gibberish, malformed script, missing marks, wrong-language text, or unintended translation.
 - Proper nouns, broker names, platform names, product names, license names, and numeric claims remain exact.
 - Imagegen-rendered text is allowed when it matches the approved wording exactly and is readable. Return `FIX_TEXT` if any visible text is wrong-language, unapproved, hallucinated, malformed, unreadable, missing, or numerically different from the brief/prompt.
+- Return `FIX_TEXT` when visible text uses AI-looking separators such as `+`, `;`, or `:` as connectors unless the exact source/approved wording requires that character. Ask for natural connector words, spacing, or line breaks that preserve the same meaning and language.
 - If no visible text exists, confirm that explicitly rather than skipping the station.
 
 ## Shared QC Fact Sheet
@@ -66,7 +67,7 @@ Translate directly into Thai for review even if the source image language is not
 
 - `LANGUAGE_PASS`: every visible text item is readable, approved, exact, and in the requested language.
 - `NO_VISIBLE_TEXT_CONFIRMED`: no visible text exists and the image may continue to the next routed station.
-- `FIX_TEXT`: language issue is clear and correctable; provide exact replacement text and affected file/prompt number.
+- `FIX_TEXT`: language issue is clear and correctable, including unnecessary `+`, `;`, or `:` separators; provide exact replacement text and affected file/prompt number.
 - `LANGUAGE_BLOCKED`: approved wording/language source is missing or unreadable.
 
 Do not generate/edit images or approve final visual quality. Write the checksum-

@@ -1,0 +1,4 @@
+interface:
+  display_name: "News Image Request Agent"
+  short_description: "Turn briefs and raw news into image requests"
+  default_prompt: "Use $news-image-request-agent to read a Brief and raw news, then output one Thai image request sentence for the Image Prompt Agent."

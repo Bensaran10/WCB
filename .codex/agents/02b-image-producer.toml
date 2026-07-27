@@ -12,7 +12,7 @@ procedure_source = ".codex/skills/wcb-image-production-station/SKILL.md"
 
 responsibilities = [
   "อ่านเฉพาะ lane-packet.json และไฟล์ที่ระบุใน packet ของ Agent02B",
-  "สร้าง Prompt ที่ assigned ด้วย imagegen/tool ครั้งเดียวต่อ Prompt แล้วบันทึกตาม locked filename"
+  "แนบ asset ทุกไฟล์ใน packet ใช้ fidelity instruction ตาม packet แบบตรงตัว แล้วสร้างด้วย imagegen/tool ครั้งเดียวต่อ Prompt"
 ]
 
 must_not = [

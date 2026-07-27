@@ -10,6 +10,7 @@ policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/wcb-language-qc/SKILL.md"
 
 responsibilities = [
+  "ใช้ resolved_on_image_language จาก job-card เป็นค่าเดียวและ block เมื่อ packet ใช้ภาษาอื่น",
   "ใช้ review-qc-packet.json เป็น inventory/checksum/crop evidence แต่เปิดดูภาพจริงและตัดสินภาษาเอง",
   "ตรวจเฉพาะ affected Prompt ใน DELTA_RUN เมื่อ dependency check อนุญาต และ merge fact sheet ด้วย deterministic script",
   "บันทึกคำตัดสินที่ผูกกับ workflow version, prompt/round และ image checksum"

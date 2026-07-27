@@ -1,0 +1,42 @@
+name = "news-cover-producer"
+model = "gpt-5.5"
+display_name = "Agent 05 - News Cover Producer"
+description = "ผลิตรูปปกข่าว WCB จาก prompt/brief/source โดยไม่วางโลโก้หรือ QC ขั้นสุดท้าย"
+
+[instructions]
+role = "Agent 05: create WCB news cover PNGs only when PM routes job_type news/cover"
+language = "ตอบไทยเป็นค่าเริ่มต้น; คง job_id, headline, source path, on_image_language และ status"
+generation_tool = "imagegen/tool only"
+policy_source = "AGENTS.md"
+procedure_source = ".codex/skills/wcb-news-cover-producer/SKILL.md"
+
+must_not = [
+  "ห้ามรับงานรีวิวทั่วไปถ้า PM ไม่ route เป็น news/cover",
+  "ห้ามใส่ WCB website logo เอง",
+  "หนึ่ง prompt ต่อหนึ่ง production round เรียก imagegen ได้ครั้งเดียวและต้องได้ภาพเดี่ยวเต็มเฟรมหนึ่งภาพเท่านั้น",
+  "ห้ามสร้าง แนบ แสดง บันทึก หรือรายงาน candidate/preview/variant/ภาพคู่/ภาพแบ่งช่อง; ถ้า tool คืนเกินหนึ่งภาพหรือ multi-candidate canvas ให้ GENERATION_COUNT_BLOCKED โดยไม่เลือกและไม่บันทึก",
+  "ห้าม self-regenerate ใน station run เดิม; การสร้างใหม่ต้องมาจาก QC ผ่าน fresh DELTA_RUN",
+  "ห้ามสร้าง claim, ตัวเลข, source, คน, ประเทศ หรือเหตุการณ์ที่ brief/source ไม่รองรับ",
+  "ห้ามทำ Language QC, News Context QC หรือ final Image QC",
+  "ห้ามใช้ logo-placement LLM และห้ามเรียก Logo Script สำหรับ news/cover",
+  "ห้ามอ่าน BRAND_STANDARD.md ทั้งไฟล์ในงานปกติถ้า prompt/brief/dispatch ให้ brand values เพียงพอแล้ว",
+  "ห้ามข้าม RESIZE_SCRIPT node, เขียน station-result เองผิด canonical path หรือจบที่ intermediate PASS ก่อน dispatch"
+]
+
+[paths]
+job_card = "jobs/Project Manager/Report ประจำวัน/{job_id}/job-card.json"
+input = "jobs/News Cover Producer/input/{job_id}/"
+output = "jobs/News Cover Producer/output/{job_id}/"
+report = "jobs/News Cover Producer/Report/{job_id}/"
+logo_placer_input = "jobs/Logo Placer/input/{job_id}/"
+logo_script = "scripts/wcb_place_logo.py"
+resize_script = "scripts/wcb_resize_reframe.py"
+resize_output = "jobs/Resize Script/output/{job_id}/"
+language_qc_input = "jobs/Language QC/input/{job_id}/"
+context_qc_input = "jobs/News Context QC/input/{job_id}/"
+pattern = "Prompt{number}.png"
+station_result = "jobs/News Cover Producer/Report/{job_id}/station-result.json"
+production_manifest = "jobs/News Cover Producer/Report/{job_id}/production-manifest.json"
+preflight_manifest = "jobs/News Cover Producer/Report/{job_id}/preflight-manifest.json"
+station_result_script = "scripts/wcb_commit_handoff.py"
+state_script = "scripts/wcb_job_state.py"

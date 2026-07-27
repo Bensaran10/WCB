@@ -13,11 +13,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wcb_brief_lint import lint as lint_brief
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
 PROMPT_RE = re.compile(r"^Prompt([0-9]+)(?:\.png)?$")
 REVIEW_JOB_TYPES = {"review", "article_image"}
+WEBP_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.webp$")
 
 
 def now_iso() -> str:
@@ -126,6 +129,44 @@ def stable_owner_map(prompts: list[str], lanes: list[str]) -> dict[str, str]:
     return owners
 
 
+def optional_map(manifest: dict[str, Any], key: str, prompts: list[str]) -> dict[str, Any]:
+    raw = manifest.get(key)
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"manifest {key} must be an object when present")
+    normalized = {normalize_prompt(str(k)): value for k, value in raw.items()}
+    missing = [prompt for prompt in prompts if prompt not in normalized]
+    extra = [prompt for prompt in normalized if prompt not in prompts]
+    if missing or extra:
+        raise ValueError(f"{key} coverage mismatch: missing={missing}, extra={extra}")
+    return normalized
+
+
+def validate_final_webp_filename(value: Any, prompt: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{prompt}: final WebP filename is missing")
+    filename = Path(value.strip()).name
+    if filename != value.strip() or not WEBP_RE.fullmatch(filename):
+        raise ValueError(f"{prompt}: invalid final WebP filename: {value!r}")
+    if filename == f"{prompt}.webp":
+        raise ValueError(f"{prompt}: final WebP filename must come from Brief/source, not Prompt-number fallback")
+    return filename
+
+
+def normalize_space(value: str) -> str:
+    return " ".join(value.split())
+
+
+def resolved_language(card: dict[str, Any]) -> str:
+    facts = card.get("state", {}).get("facts", {})
+    return str(
+        card.get("resolved_on_image_language")
+        or facts.get("resolved_on_image_language")
+        or ""
+    ).strip()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job-card", required=True)
@@ -159,15 +200,38 @@ def main() -> int:
         "asset_paths_by_prompt",
         "visible_text_by_prompt",
         "on_image_language_by_prompt",
+        "cover_alt_by_prompt",
+        "cover_caption_by_prompt",
         "pii_by_prompt",
         "logo_safe_zone_by_prompt",
         "locked_filenames",
         "family_by_prompt",
     )
     maps = {key: required_map(manifest, key, prompts) for key in map_keys}
+    final_filenames = optional_map(manifest, "final_webp_filenames", prompts)
     brief = resolve_file(manifest.get("brief_path"), workspace, "brief_path")
     style = resolve_file(manifest.get("style_path"), workspace, "style_path")
     logo_asset = resolve_file(config.get("logo", {}).get("asset"), workspace, "logo.asset")
+    resolved_on_image_language = resolved_language(card)
+    if not resolved_on_image_language:
+        raise SystemExit("TARGET_LANGUAGE_BLOCKED: job card missing resolved_on_image_language")
+    brief_lint = lint_brief(brief, card)
+    if brief_lint.get("status") != "PASS":
+        issue_codes = [
+            str(issue.get("code"))
+            for issue in brief_lint.get("issues", [])
+            if isinstance(issue, dict)
+        ]
+        raise SystemExit(
+            "FINAL_BRIEF_LINT_BLOCKED: " + ",".join(issue_codes or ["UNKNOWN"])
+        )
+    brief_cover_metadata = brief_lint.get("metadata_by_prompt", {})
+    fidelity_instruction = str(
+        config.get("asset_fidelity_policy", {}).get("imagegen_exact_source_instruction")
+        or ""
+    ).strip()
+    if not fidelity_instruction:
+        raise SystemExit("config missing asset_fidelity_policy.imagegen_exact_source_instruction")
 
     lanes = config.get("review_efficiency", {}).get("registered_lanes", [])
     if not isinstance(lanes, list) or not all(isinstance(item, str) for item in lanes):
@@ -181,13 +245,55 @@ def main() -> int:
         locked = maps["locked_filenames"][prompt]
         if locked != f"{prompt}.png":
             raise SystemExit(f"{prompt}: locked filename must be {prompt}.png")
+        try:
+            final_webp_filename = validate_final_webp_filename(
+                final_filenames.get(prompt),
+                prompt,
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         pii = maps["pii_by_prompt"][prompt]
         if not isinstance(pii, dict):
             raise SystemExit(f"{prompt}: pii record must be an object")
+        raw_secret_types = pii.get("detected_secret_types", pii.get("secret_types", []))
+        if not isinstance(raw_secret_types, list):
+            raise SystemExit(f"{prompt}: detected_secret_types must be an array")
+        detected_secret_types = {
+            str(value).strip().casefold()
+            for value in raw_secret_types
+            if str(value).strip()
+        }
+        blocked_secret_types = {
+            str(value).strip().casefold()
+            for value in config.get("pii_policy", {}).get("block_only_secret_types", [])
+            if str(value).strip()
+        }
+        blocked_secrets = sorted(detected_secret_types & blocked_secret_types)
+        if blocked_secrets:
+            raise SystemExit(
+                f"PII_PREFLIGHT_BLOCKED: {prompt} contains secret type(s): "
+                + ",".join(blocked_secrets)
+            )
         requires_redaction = pii.get("requires_redaction") is True
         redaction_verified = pii.get("redaction_verified") is True
-        if requires_redaction and not redaction_verified:
-            raise SystemExit(f"{prompt}: PII_PREFLIGHT_BLOCKED")
+        contains_identifiers = (
+            requires_redaction
+            or pii.get("contains_pii") is True
+            or pii.get("contains_sensitive_identifiers") is True
+            or str(pii.get("watch_status") or "").upper() == "WATCH_ONLY"
+        )
+        pii_watch_status = "WATCH_ONLY" if contains_identifiers else "CLEAR"
+        source_asset_action = str(
+            pii.get("source_asset_action") or "USE_AS_SUPPLIED"
+        ).strip().upper()
+        if (
+            source_asset_action != "USE_AS_SUPPLIED"
+            and pii.get("job_scoped_user_override") is not True
+        ):
+            raise SystemExit(
+                f"{prompt}: PII evidence must use source_asset_action=USE_AS_SUPPLIED "
+                "without a job-scoped user override"
+            )
 
         prompt_path = resolve_file(
             maps["prompt_paths_by_prompt"][prompt],
@@ -211,6 +317,28 @@ def main() -> int:
                 raise SystemExit(f"{prompt}: duplicate asset path {asset_relative}")
             seen_assets.add(asset_relative)
             asset_rows.append({"path": asset_relative, "sha256": sha256_file(asset)})
+        if asset_rows:
+            prompt_text = prompt_path.read_text(encoding="utf-8-sig")
+            if normalize_space(fidelity_instruction) not in normalize_space(prompt_text):
+                raise SystemExit(
+                    f"{prompt}: prompt missing exact imagegen source-fidelity instruction"
+                )
+        if str(maps["on_image_language_by_prompt"][prompt]).strip() != resolved_on_image_language:
+            raise SystemExit(
+                f"{prompt}: on-image language must exactly match resolved_on_image_language"
+            )
+        cover_alt = str(maps["cover_alt_by_prompt"][prompt] or "").strip()
+        cover_caption = str(maps["cover_caption_by_prompt"][prompt] or "").strip()
+        if not cover_alt or not cover_caption:
+            raise SystemExit(f"{prompt}: per-image Cover_ALT/Cover_Caption are required")
+        brief_cover = brief_cover_metadata.get(prompt, {})
+        if (
+            brief_cover.get("Cover_ALT") != cover_alt
+            or brief_cover.get("Cover_Caption") != cover_caption
+        ):
+            raise SystemExit(
+                f"{prompt}: manifest Cover fields must exactly match the Brief image block"
+            )
 
         items[prompt] = {
             "prompt": prompt,
@@ -223,14 +351,21 @@ def main() -> int:
             "assets": asset_rows,
             "asset_set_sha256": sha256_json(asset_rows),
             "visible_text": maps["visible_text_by_prompt"][prompt],
-            "on_image_language": maps["on_image_language_by_prompt"][prompt],
+            "on_image_language": resolved_on_image_language,
+            "cover_alt": cover_alt,
+            "cover_caption": cover_caption,
+            "imagegen_exact_source_instruction": fidelity_instruction,
             "pii": {
                 **pii,
                 "requires_redaction": requires_redaction,
                 "redaction_verified": redaction_verified,
+                "watch_status": pii.get("watch_status") or pii_watch_status,
+                "source_asset_action": source_asset_action,
+                "detected_secret_types": sorted(detected_secret_types),
             },
             "logo_safe_zone": maps["logo_safe_zone_by_prompt"][prompt],
             "locked_filename": locked,
+            "final_webp_filename": final_webp_filename,
         }
 
     policy = config.get("review_efficiency", {})
@@ -254,6 +389,9 @@ def main() -> int:
         "workflow_version": workflow_version,
         "job_id": job_id,
         "job_type": card["job_type"],
+        "run_group_id": card.get("run_group_id") or job_id,
+        "resolved_on_image_language": resolved_on_image_language,
+        "brief_lint_status": brief_lint["status"],
         "required_set": prompts,
         "assignment_policy": policy.get("owner_assignment"),
         "owner_by_prompt": owner_by_prompt,

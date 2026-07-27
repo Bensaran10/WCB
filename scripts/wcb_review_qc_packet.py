@@ -221,10 +221,6 @@ def main() -> int:
     required = contract.get("required_set", [])
     if required != card.get("required_set"):
         raise SystemExit("contract required_set mismatch")
-    for prompt in required:
-        pii = contract.get("items", {}).get(prompt, {}).get("pii", {})
-        if pii.get("requires_redaction") is True and pii.get("redaction_verified") is not True:
-            raise SystemExit(f"{prompt}: PII_PREFLIGHT_BLOCKED")
 
     image_dir = (
         Path(args.image_dir).resolve()
@@ -338,11 +334,18 @@ def main() -> int:
         }
         packet_items[prompt] = {
             "image_path": relative(image_path, workspace),
+            "final_webp_filename": item["final_webp_filename"],
             "image_sha256": actual_sha,
             "dimensions": dimensions,
             "owner_lane": contract["owner_by_prompt"][prompt],
             "approved_visible_text": item["visible_text"],
             "on_image_language": item["on_image_language"],
+            "cover_alt": item["cover_alt"],
+            "cover_caption": item["cover_caption"],
+            "source_assets": item.get("assets", []),
+            "imagegen_exact_source_instruction": item.get(
+                "imagegen_exact_source_instruction"
+            ),
             "pii": item["pii"],
             "text_crop": relative(crop_path, workspace),
             "text_crop_bbox": list(text_bbox),

@@ -86,18 +86,31 @@ def main() -> int:
     activation = config.get("workflow_activation", {})
     activation_status = str(activation.get("status") or "ACTIVE")
     dispatch_allowed = activation.get("new_job_dispatch_allowed", True) is True
+    rule_sync_status = str(
+        activation.get("last_rule_sync", {}).get(
+            "existing_threads_rule_update_status"
+        )
+        or ""
+    )
+    rule_sync_pending = rule_sync_status.startswith("PENDING")
     if (
         not args.allow_pending_for_validation
-        and (activation_status != "ACTIVE" or not dispatch_allowed)
+        and (
+            activation_status != "ACTIVE"
+            or not dispatch_allowed
+            or rule_sync_pending
+        )
     ):
         report = {
             "status": "WORKFLOW_ACTIVATION_BLOCKED",
             "workflow_version": config.get("workflow_version"),
             "activation_status": activation_status,
             "new_job_dispatch_allowed": dispatch_allowed,
+            "rule_sync_status": rule_sync_status,
             "rule_update": activation.get("rule_update"),
             "affected_stations": activation.get("affected_stations", []),
-            "next_action": "wait for explicit user station rotation and activation command",
+            "next_action": activation.get("last_rule_sync", {}).get("next_action")
+            or "wait for explicit user station rule sync/rotation and activation command",
         }
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 1

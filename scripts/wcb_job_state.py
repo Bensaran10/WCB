@@ -197,6 +197,28 @@ def validate_token_ledger_for_final_done(card: dict[str, Any], card_path: Path |
             raise ValueError(f"{key} must point to a Markdown file: {resolved}")
         if not resolved.is_file():
             raise ValueError(f"{key} is missing: {resolved}")
+    if config.get("run_group_accounting", {}).get("required", False):
+        if facts.get("run_group_token_rollup_status") != "PASS":
+            raise ValueError("FINAL_DONE requires run_group_token_rollup_status=PASS")
+        if not isinstance(facts.get("run_group_known_total_cost_thb"), (int, float)):
+            raise ValueError("FINAL_DONE requires run_group_known_total_cost_thb")
+        for key, suffix in (
+            ("run_group_token_rollup_md_path", ".md"),
+            ("run_group_token_rollup_json_path", ".json"),
+        ):
+            raw = facts.get(key)
+            if not isinstance(raw, str) or not raw.strip():
+                raise ValueError(f"FINAL_DONE requires {key}")
+            path = Path(raw)
+            resolved = path.resolve() if path.is_absolute() else (workspace / path).resolve()
+            try:
+                resolved.relative_to(workspace)
+            except ValueError as exc:
+                raise ValueError(f"{key} is outside workspace: {resolved}") from exc
+            if resolved.suffix.lower() != suffix:
+                raise ValueError(f"{key} must point to a {suffix} file: {resolved}")
+            if not resolved.is_file():
+                raise ValueError(f"{key} is missing: {resolved}")
 
 
 def workspace_for_card(card_path: Path) -> Path:
@@ -261,6 +283,7 @@ def render_human_final_report(card: dict[str, Any]) -> str:
     token_total = facts.get("token_total_tokens", facts.get("total_tokens"))
     token_calls = facts.get("token_model_calls")
     token_cost = facts.get("token_cost_thb")
+    run_group_cost = facts.get("run_group_known_total_cost_thb")
     override = facts.get("user_override") or facts.get("job_override")
     repair = facts.get("route_repair_status") or facts.get("repair_action")
 
@@ -305,6 +328,8 @@ def render_human_final_report(card: dict[str, Any]) -> str:
         f"- Model calls: {token_calls if token_calls is not None else 'ไม่ระบุ'}",
         f"- Total tokens: {token_total if token_total is not None else 'ไม่ระบุ'}",
         f"- ต้นทุนโดยประมาณ: {token_cost if token_cost is not None else 'ไม่ระบุ'} บาท",
+        f"- Run group: `{card.get('run_group_id', card['job_id'])}`",
+        f"- ต้นทุนรวม Run group ที่ทราบ: {run_group_cost if run_group_cost is not None else 'ไม่ระบุ'} บาท",
     ])
     notes = []
     if override:
@@ -339,6 +364,10 @@ def validate_human_final_report_facts(card: dict[str, Any]) -> None:
         )
     if not (facts.get("safe_cleanup_status") or facts.get("cleanup_status")):
         raise ValueError("human final report requires cleanup status")
+    if facts.get("final_brief_lint_status") != "PASS":
+        raise ValueError("human final report requires final_brief_lint_status=PASS")
+    if card.get("test_run") and facts.get("user_test_acceptance") is not True:
+        raise ValueError("test job requires user_test_acceptance=true before FINAL_DONE")
 
 
 def write_human_final_report(
@@ -422,14 +451,30 @@ def command_init(args: argparse.Namespace) -> int:
         or activation.get("new_job_dispatch_allowed", True) is not True
     ):
         raise ValueError(
-            "WORKFLOW_ACTIVATION_BLOCKED: explicit user station rotation and "
-            "activation command are required before a new job may be initialized"
+            "WORKFLOW_ACTIVATION_BLOCKED: affected station rule sync/rotation "
+            "and activation are required before a new job may be initialized"
         )
     validate_job_id(args.job_id)
     if args.job_type not in config["routes"]:
         raise ValueError(f"unknown job_type: {args.job_type}")
     required_set = normalize_required(args.required_set)
     route = config["routes"][args.job_type]
+    language_required = args.job_type in {
+        "review",
+        "article_image",
+        "news",
+        "cover",
+        "news_resize",
+        "language_only",
+    }
+    if language_required and (
+        not str(args.target_country or "").strip()
+        or not str(args.resolved_on_image_language or "").strip()
+    ):
+        raise ValueError(
+            "TARGET_LANGUAGE_BLOCKED: --target-country and "
+            "--resolved-on-image-language are required"
+        )
     card_path = Path(args.output) if args.output else default_card_path(args.job_id)
     if card_path.exists() and not args.replace:
         raise FileExistsError(f"job card already exists: {card_path}")
@@ -455,6 +500,10 @@ def command_init(args: argparse.Namespace) -> int:
         "token_ledger_mode": token_ledger_policy.get("mode", "experimental_cost_improvement"),
         "token_ledger_note": "Token usage is recorded as token-summary.md after the job passes and is required before FINAL_DONE.",
         "human_final_report_status": "PENDING",
+        "target_country": args.target_country,
+        "resolved_on_image_language": args.resolved_on_image_language,
+        "run_group_token_rollup_status": "PENDING",
+        "final_brief_lint_status": "PENDING",
     }
 
     card = {
@@ -463,6 +512,10 @@ def command_init(args: argparse.Namespace) -> int:
         "job_id": args.job_id,
         "job_type": args.job_type,
         "run_mode": args.run_mode,
+        "run_group_id": args.run_group_id or args.job_id,
+        "test_run": bool(args.test_run),
+        "target_country": args.target_country,
+        "resolved_on_image_language": args.resolved_on_image_language,
         "created_at": now_iso(),
         "source_folder": args.source_folder,
         "source_prompt_paths": list(dict.fromkeys(args.source_prompt)),
@@ -774,6 +827,10 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--job-id", required=True)
     init.add_argument("--job-type", required=True)
     init.add_argument("--run-mode", choices=["NORMAL_RUN", "DELTA_RUN", "INCIDENT_RUN"], default="NORMAL_RUN")
+    init.add_argument("--run-group-id")
+    init.add_argument("--test-run", action="store_true")
+    init.add_argument("--target-country")
+    init.add_argument("--resolved-on-image-language")
     init.add_argument("--required-set", required=True, help="Comma-separated Prompt IDs, for example Prompt1,Prompt2")
     init.add_argument("--source-folder", required=True)
     init.add_argument(

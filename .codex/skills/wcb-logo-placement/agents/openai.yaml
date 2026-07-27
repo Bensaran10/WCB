@@ -1,0 +1,4 @@
+interface:
+  display_name: "WCB Logo Placement"
+  short_description: "Run the deterministic WCB Logo Script"
+  default_prompt: "Use $wcb-logo-placement and run scripts/wcb_place_logo.py with the current job_id and job-card; do not start a logo-placement LLM thread."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Prompt Checker Station"
+  short_description: "Check prompts, notes, and image evidence"
+  default_prompt: "Use $prompt-checker-station to inspect prompt plus note pairs, validate image evidence, minimally patch existing prompts only for Brand Standard colors, AI-symbol/artifact prevention, Brief/data alignment, and exact visible-text fidelity, and create Stop Briefs when evidence is missing."
