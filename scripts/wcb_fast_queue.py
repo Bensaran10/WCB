@@ -183,7 +183,7 @@ def is_completed_source(job_id: str) -> bool:
     return (ROOT / "Prompt ทำแล้ว" / job_id).exists()
 
 
-def init_job(pkg: Package, job_type: str, required_set: str, dry_run: bool) -> str:
+def init_job(pkg: Package, job_type: str, required_set: str, dry_run: bool, test_run: bool) -> str:
     existing = load_card(pkg.job_id)
     if existing:
         return "existing_card"
@@ -193,24 +193,31 @@ def init_job(pkg: Package, job_type: str, required_set: str, dry_run: bool) -> s
         return "would_init"
     rel_folder = str(pkg.folder.relative_to(ROOT)) if pkg.folder.is_absolute() else str(pkg.folder)
     rel_prompt = str(pkg.prompt.relative_to(ROOT)) if pkg.prompt.is_absolute() else str(pkg.prompt)
+    command = [
+        "python3",
+        "scripts/wcb_job_state.py",
+        "init",
+        "--job-id",
+        pkg.job_id,
+        "--job-type",
+        job_type,
+        "--run-mode",
+        "NORMAL_RUN",
+        "--required-set",
+        required_set,
+        "--target-country",
+        pkg.target_country or "",
+        "--resolved-on-image-language",
+        pkg.on_image_language or "",
+        "--source-folder",
+        rel_folder,
+        "--source-prompt",
+        rel_prompt,
+    ]
+    if test_run:
+        command.append("--test-run")
     subprocess.run(
-        [
-            "python3",
-            "scripts/wcb_job_state.py",
-            "init",
-            "--job-id",
-            pkg.job_id,
-            "--job-type",
-            job_type,
-            "--run-mode",
-            "NORMAL_RUN",
-            "--required-set",
-            required_set,
-            "--source-folder",
-            rel_folder,
-            "--source-prompt",
-            rel_prompt,
-        ],
+        command,
         cwd=ROOT,
         check=True,
     )
@@ -307,6 +314,7 @@ def main() -> int:
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--queue-id", help="Manifest name suffix. Defaults to UTC timestamp.")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--test-run", action="store_true")
     args = parser.parse_args()
 
     config = load_json(Path(args.config))
@@ -333,7 +341,7 @@ def main() -> int:
     locked_by_job: dict[str, str | None] = {}
     for pkg in packages:
         locked_by_job[pkg.job_id] = pkg.locked_filename
-        action = init_job(pkg, args.job_type, args.required_set, args.dry_run)
+        action = init_job(pkg, args.job_type, args.required_set, args.dry_run, args.test_run)
         stage = stage_agent01(pkg, config, args.dry_run)
         card = load_card(pkg.job_id)
         status = state_status(card)

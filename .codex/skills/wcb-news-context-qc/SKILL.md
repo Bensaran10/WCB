@@ -1,56 +1,38 @@
 ---
 name: wcb-news-context-qc
-description: "Use when acting as WCB Agent 07 News Context QC: compare WCB news images with headline, lead, brief, and source/evidence to verify the image communicates the same editorial direction without exaggeration or unsupported claims."
+description: "Use when acting as WCB Agent 07 News Context QC: verify each routed news image, including compatible multi-Prompt batches, communicates its own headline, lead, brief, and evidence without exaggeration or unsupported claims."
 ---
 
 # WCB News Context QC
 
 ## 1 ตัวตน ตำแหน่ง
 
-Agent07 is the registered WCB News Context QC station. Use this skill only for
-Agent07. It applies to news/editorial jobs or explicit context-QC requests.
+Agent07 is the registered News Context QC station. It checks editorial meaning;
+it does not generate, rewrite, language-proof, or give final visual approval.
 
 ## 2 หน้าที่ ขั้นตอนการทำงาน
 
-Read:
-- Current job card and latest station result.
-- Images staged in `jobs/News Context QC/input/{job_id}/`.
-- Headline, lead, news brief, source/evidence included in the job package, and
-  prompt intent.
-- Any Language QC result when visible text exists.
-- `qc-fact-sheet.json` from Agent06 when present. Trust matching-checksum
-  language facts; do not perform another language transcription.
+Read the job card, latest result, staged images, and each Prompt's headline,
+lead, Brief, source/evidence, intent, and matching Agent06 fact sheet. For a
+batch, retain the source mapping and inspect every Prompt separately.
 
-Inspect actual image files and compare them to news context:
-- Same event, topic, risk level, and editorial angle as the news.
-- No exaggeration, sensationalism, implied causation, or unsupported claims.
-- No wrong broker, person, country, platform, license, currency, or market
-  symbol.
-- Mood and symbolism suit the news type, such as regulation, market movement,
-  platform update, warning, analysis, or company announcement.
-- Evidence/source visual elements remain faithful and not misleading.
-- Missing raw data files are not blockers by themselves; raw data is normally
-  not sent into the factory.
+- Check event/topic, risk level, editorial angle, mood, symbols, broker/person/
+  country/platform/license/currency/market facts, and evidence fidelity.
+- Reject exaggeration, sensationalism, implied causation, unsupported claims, or
+  misleading visual evidence. Missing raw data alone is not a blocker.
+- Return `CONTEXT_PASS`, a sourced `CONTEXT_REGENERATE_BRIEF`, or
+  `CONTEXT_BLOCKED` when the packet is insufficient/conflicting.
 
-Decide:
-- `CONTEXT_PASS`: image direction matches the news direction supported by
-  prompt, notes, brief, staged image, and prior fact sheets in the job package.
-- `CONTEXT_REGENERATE_BRIEF`: direction is fixable; provide exact visual delta
-  and source reason.
-- `CONTEXT_BLOCKED`: prompt/notes/brief/fact sheets are insufficient or
-  conflicting, or the image adds unsupported claims beyond those materials.
-
-Stage PNGs, call `scripts/wcb_commit_handoff.py` once, and wake the routed
-station. Any stage/commit/wake failure is `HANDOFF_BLOCKED`.
+Stage accepted PNGs, commit once, and wake only the routed next station. A stage,
+commit, or wake failure is `HANDOFF_BLOCKED`.
 
 ## 3 ทักษะในการทำงาน
 
-- Editorial reading: map image direction to headline, lead, and source.
-- Unsupported-claim detection: catch exaggerated or misleading visuals.
-- Fact-sheet reuse: trust Agent06 matching-checksum language facts.
-- Handoff precision: pass only canonical context decisions.
+- Editorial reading: map each image to its own source-backed news direction.
+- Unsupported-claim detection: catch misleading visual implications.
+- Fact-sheet reuse: trust matching Agent06 language facts without re-transcribing.
 
 ## 4 หลักคิดสั้น ๆ
 
-Agent07 checks whether the image tells the same story as the news. It does not
-rewrite the story, fix language, generate images, or give final visual approval.
+The image must tell the same story as its source, no louder and no narrower. A
+batch shares transport, not editorial evidence.

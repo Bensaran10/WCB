@@ -8,12 +8,16 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+from wcb_news_batch_queue import SourcePackage, initialize_job, validate_compatible
+
 JOB_ID = "test_review_job"
 WORKFLOW = "2026.test.1"
 FIDELITY_INSTRUCTION = (
@@ -1778,10 +1782,37 @@ class ReviewEfficiencyTests(unittest.TestCase):
             discovered = json.loads(turn_map_path.read_text(encoding="utf-8"))
             self.assertEqual(discovered["turn_id_map"]["AgentA"], [turn_id])
             self.assertEqual(discovered["turn_id_map"]["AgentB"], [])
-            self.assertEqual(discovered["cost_bucket_map"][turn_id], "delta_repair")
+            self.assertEqual(discovered["cost_bucket_map"][turn_id], "normal_work")
             self.assertEqual(discovered["deduplicated_turn_ids"], [turn_id])
+            explicit_turn_map_path = root / "explicit-turn-map.json"
+            run_script(
+                "wcb_session_turn_map.py",
+                "--job-id",
+                JOB_ID,
+                "--session-map",
+                json.dumps({"AgentA": str(session_a), "AgentB": str(session_b)}),
+                "--after",
+                "2026-07-01T00:00:00Z",
+                "--before",
+                "2026-07-01T00:00:03Z",
+                "--cost-bucket-map",
+                json.dumps({turn_id: "delta_repair"}),
+                "--output",
+                str(explicit_turn_map_path),
+            )
+            explicit_map = json.loads(explicit_turn_map_path.read_text(encoding="utf-8"))
+            self.assertEqual(explicit_map["cost_bucket_map"][turn_id], "delta_repair")
             summary_json = root / "summary.json"
             timing_json = root / "timing.json"
+            ledger_config = root / "ledger-config.json"
+            write_json(
+                ledger_config,
+                {
+                    "registered_station_tasks": {
+                        "AgentA": {"expected_model": "gpt-5.5"}
+                    }
+                },
+            )
             write_json(
                 timing_json,
                 {
@@ -1830,6 +1861,8 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "2026-07-01T00:00:03Z",
                 "--final-images",
                 "2",
+                "--config",
+                str(ledger_config),
             )
             summary = json.loads(summary_json.read_text(encoding="utf-8"))
             self.assertEqual(summary["run_group_id"], JOB_ID)
@@ -1837,12 +1870,113 @@ class ReviewEfficiencyTests(unittest.TestCase):
             self.assertEqual(summary["deduplicated_turn_ids"], [turn_id])
             self.assertEqual(summary["tokens"]["input_tokens"], 100)
             self.assertEqual(summary["cost_buckets"]["delta_repair"]["turns"], 1)
+            self.assertEqual(summary["stations"][0]["model"], "gpt-5.5")
             self.assertEqual(summary["station_wall_time_seconds"], 2.0)
             self.assertEqual(summary["timing_status"], "RECORDED")
             self.assertEqual(summary["timing"]["elapsed_seconds"], 3)
             markdown = (root / "summary.md").read_text(encoding="utf-8")
             self.assertIn("User elapsed time: 0.1 min", markdown)
             self.assertIn("may overlap", markdown)
+
+    def test_job_state_records_every_compatible_batch_source_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.json"
+            card_path = root / "job-card.json"
+            write_json(
+                config_path,
+                {
+                    "workflow_version": WORKFLOW,
+                    "workflow_activation": {
+                        "status": "ACTIVE",
+                        "new_job_dispatch_allowed": True,
+                    },
+                    "routes": {"news": ["Agent01", "Agent05", "PM_FINAL"]},
+                    "token_ledger": {},
+                    "context_qc_policy": {},
+                },
+            )
+            run_script(
+                "wcb_job_state.py",
+                "init",
+                "--job-id",
+                "compatible-news-batch",
+                "--job-type",
+                "news",
+                "--required-set",
+                "Prompt1,Prompt2",
+                "--target-country",
+                "Japan",
+                "--resolved-on-image-language",
+                "Japanese (Kanji)",
+                "--source-folder",
+                "input/article-1",
+                "--source-folder",
+                "input/article-2",
+                "--source-prompt",
+                "input/article-1/prompt.md",
+                "--source-prompt",
+                "input/article-2/prompt.md",
+                "--config",
+                str(config_path),
+                "--output",
+                str(card_path),
+            )
+            card = json.loads(card_path.read_text(encoding="utf-8"))
+            self.assertEqual(card["source_folder"], "input/article-1")
+            self.assertEqual(
+                card["source_folders"],
+                ["input/article-1", "input/article-2"],
+            )
+
+    def test_news_batch_rejects_mixed_target_language(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = SourcePackage(
+                folder=root / "article-1",
+                job_id="article-1",
+                brief=root / "article-1" / "brief.md",
+                prompt=root / "article-1" / "prompt.md",
+                notes=None,
+                final_webp_filename="article-1.webp",
+                target_country="Japan",
+                on_image_language="Japanese (Kanji)",
+            )
+            second = SourcePackage(
+                folder=root / "article-2",
+                job_id="article-2",
+                brief=root / "article-2" / "brief.md",
+                prompt=root / "article-2" / "prompt.md",
+                notes=None,
+                final_webp_filename="article-2.webp",
+                target_country="America",
+                on_image_language="English",
+            )
+            with self.assertRaisesRegex(ValueError, "NEWS_BATCH_INCOMPATIBLE"):
+                validate_compatible([first, second], "news-batch")
+
+    def test_news_batch_initialize_marks_test_run(self) -> None:
+        package = SourcePackage(
+            folder=REPO / "input" / "article-1",
+            job_id="article-1",
+            brief=REPO / "input" / "article-1" / "brief.md",
+            prompt=REPO / "input" / "article-1" / "prompt.md",
+            notes=None,
+            final_webp_filename="article-1.webp",
+            target_country="Japan",
+            on_image_language="Japanese (Kanji)",
+        )
+        with patch("wcb_news_batch_queue.subprocess.run") as run:
+            initialize_job(
+                "news-batch-test",
+                "news-batch-test",
+                "news",
+                [package],
+                dry_run=False,
+                test_run=True,
+            )
+        command = run.call_args.args[0]
+        self.assertIn("--test-run", command)
 
     def test_run_group_rollup_includes_blocked_and_successful_jobs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -2033,11 +2167,13 @@ class ReviewEfficiencyTests(unittest.TestCase):
             )
             self.assertFalse(target.exists())
 
-    def test_pending_config_blocks_while_active_factory_keeps_routes_unchanged(self) -> None:
+    def test_pending_config_blocks_and_keeps_routes_unchanged(self) -> None:
         config = json.loads((REPO / "config/wcb_factory.json").read_text(encoding="utf-8"))
         pending_config = copy.deepcopy(config)
-        pending_config["workflow_activation"]["status"] = "PENDING_USER_STATION_ROTATION"
+        pending_config["workflow_activation"]["status"] = "PENDING_RULE_SYNC"
         pending_config["workflow_activation"]["new_job_dispatch_allowed"] = False
+        pending_config["workflow_activation"]["pending_action"] = "USER_RULE_SYNC_REQUIRED"
+        pending_config["workflow_activation"]["rule_sync_progress"]["status"] = "PENDING_USER_RULE_SYNC"
         with tempfile.TemporaryDirectory() as temp_dir:
             pending_config_path = Path(temp_dir) / "pending-config.json"
             write_json(pending_config_path, pending_config)
@@ -2056,7 +2192,7 @@ class ReviewEfficiencyTests(unittest.TestCase):
         )
         self.assertEqual(
             blocked_payload["next_action"],
-            config["workflow_activation"]["pending_action"],
+            pending_config["workflow_activation"]["pending_action"],
         )
         self.assertEqual(
             config["routes"]["news"],
@@ -2086,17 +2222,17 @@ class ReviewEfficiencyTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            config["workflow_activation"]["status"],
-            "ACTIVE",
+            pending_config["workflow_activation"]["status"],
+            "PENDING_RULE_SYNC",
         )
-        self.assertTrue(config["workflow_activation"]["new_job_dispatch_allowed"])
+        self.assertFalse(pending_config["workflow_activation"]["new_job_dispatch_allowed"])
         self.assertEqual(
-            config["workflow_activation"]["pending_action"],
-            "NONE",
+            pending_config["workflow_activation"]["pending_action"],
+            "USER_RULE_SYNC_REQUIRED",
         )
         self.assertEqual(
-            config["workflow_activation"]["rule_sync_progress"]["status"],
-            "COMPLETED_ACTIVE",
+            pending_config["workflow_activation"]["rule_sync_progress"]["status"],
+            "PENDING_USER_RULE_SYNC",
         )
         agent05 = (REPO / ".codex/agents/05-news-cover-producer.toml").read_text(encoding="utf-8")
         self.assertNotIn("wcb_review_controller", agent05)

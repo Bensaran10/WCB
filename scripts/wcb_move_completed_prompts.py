@@ -75,6 +75,18 @@ def source_prompt_paths(card: dict[str, Any]) -> list[str]:
     raise ValueError("job card has no exact source_prompt_paths")
 
 
+def source_folders(card: dict[str, Any]) -> list[str]:
+    values = card.get("source_folders")
+    if isinstance(values, list) and values:
+        folders = list(dict.fromkeys(str(item) for item in values if str(item).strip()))
+        if folders:
+            return folders
+    legacy = card.get("source_folder")
+    if isinstance(legacy, str) and legacy.strip():
+        return [legacy]
+    raise ValueError("job card has no exact source_folder")
+
+
 def iter_package_files(source_folder: Path) -> list[Path]:
     if not source_folder.exists():
         return []
@@ -161,6 +173,19 @@ def verify_finalization(
         raise ValueError(f"final output folder must include job_id: {final_dir}")
 
 
+def source_root_for(path: Path, roots: list[Path]) -> Path:
+    matches = []
+    for root in roots:
+        try:
+            path.relative_to(root)
+        except ValueError:
+            continue
+        matches.append(root)
+    if len(matches) != 1:
+        raise ValueError(f"source must belong to exactly one source folder: {path}")
+    return matches[0]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job-card", required=True)
@@ -180,8 +205,14 @@ def main() -> int:
         verify_finalization(card, workspace, policy, final_output_policy)
         raw_sources = source_prompt_paths(card)
         input_root = (workspace / policy["input_root"]).resolve()
-        source_folder = resolve_workspace_path(workspace, card["source_folder"])
-        require_under(source_folder, input_root, "source_folder")
+        source_roots = [
+            resolve_workspace_path(workspace, raw)
+            for raw in source_folders(card)
+        ]
+        if len(set(source_roots)) != len(source_roots):
+            raise ValueError("source_folders must be unique")
+        for source_root in source_roots:
+            require_under(source_root, input_root, "source_folder")
         destination_dir = (workspace / policy["destination_root"] / job_id).resolve()
 
         previous = load_json(manifest_path) if manifest_path.is_file() else {}
@@ -194,7 +225,11 @@ def main() -> int:
         plans: list[dict[str, Any]] = []
         destinations: set[Path] = set()
         problems: list[str] = []
-        source_files = iter_package_files(source_folder)
+        source_files = [
+            source
+            for source_root in source_roots
+            for source in iter_package_files(source_root)
+        ]
         previous_sources = [
             resolve_workspace_path(workspace, str(source))
             for source in previous_items
@@ -202,21 +237,26 @@ def main() -> int:
         tracked_sources = [resolve_workspace_path(workspace, raw) for raw in raw_sources]
         for source in tracked_sources:
             require_under(source, input_root, "source Prompt")
-            require_under(source, source_folder, "source Prompt")
+            source_root_for(source, source_roots)
         for source in previous_sources:
             require_under(source, input_root, "previous package source")
-            require_under(source, source_folder, "previous package source")
+            source_root_for(source, source_roots)
         all_sources = list(dict.fromkeys([*source_files, *tracked_sources, *previous_sources]))
         if not all_sources and not previous_items:
-            problems.append(f"source_package_empty_or_missing:{source_folder}")
+            problems.append("source_package_empty_or_missing")
 
         for source in all_sources:
             try:
-                relative = source.relative_to(source_folder)
+                source_root = source_root_for(source, source_roots)
+                relative = source.relative_to(source_root)
             except ValueError as exc:
                 problems.append(f"source_outside_package:{source}")
                 continue
-            destination = destination_dir / relative
+            destination = (
+                destination_dir / source_root.name / relative
+                if len(source_roots) > 1
+                else destination_dir / relative
+            )
             if destination in destinations:
                 problems.append(f"duplicate_destination:{destination}")
                 continue
@@ -280,7 +320,8 @@ def main() -> int:
                 changed = True
             if sha256(destination) != item["sha256"]:
                 raise ValueError(f"destination checksum mismatch: {destination}")
-        remove_empty_dirs(source_folder, input_root)
+        for source_root in source_roots:
+            remove_empty_dirs(source_root, input_root)
 
         move_status = "MOVED" if changed else "ALREADY_DONE"
         payload = {

@@ -170,6 +170,28 @@ def load_thresholds(config_path: str | None) -> dict[str, Any]:
     return thresholds
 
 
+def load_expected_models(config_path: str | None) -> dict[str, str]:
+    if not config_path:
+        return {}
+    path = Path(config_path)
+    if not path.is_file():
+        return {}
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    stations = config.get("registered_station_tasks", {})
+    if not isinstance(stations, dict):
+        return {}
+    return {
+        str(station): str(values["expected_model"])
+        for station, values in stations.items()
+        if isinstance(values, dict)
+        and isinstance(values.get("expected_model"), str)
+        and values["expected_model"].strip()
+    }
+
+
 def load_timing(
     path: str | None,
     job_id: str,
@@ -284,6 +306,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
         f"- Ledger mode: {summary['ledger_mode']}",
         f"- Execution window: {summary['execution_window']['after']} → {summary['execution_window']['before']}",
         f"- Final images: {summary['final_images']}",
+        f"- Models: {', '.join(summary['models']) or 'unknown'}",
         f"- Model calls: {summary['model_calls']}",
         f"- Token cost: {summary['token_cost_thb']:.2f} THB",
         f"- Image generation calls: {summary['image_generation']['calls']}",
@@ -438,6 +461,10 @@ def main() -> int:
     bucket_map = json.loads(args.cost_bucket_map)
     if not isinstance(model_map, dict) or not isinstance(bucket_map, dict):
         raise ValueError("--model-map and --cost-bucket-map must be JSON objects")
+    resolved_model_map = {
+        **load_expected_models(args.config),
+        **{str(station): str(model) for station, model in model_map.items()},
+    }
     if set(turn_map) != set(session_map):
         raise ValueError(
             "--turn-id-map keys must exactly match --session-map keys: "
@@ -491,7 +518,7 @@ def main() -> int:
         rows.append({
             "job_id": args.job_id,
             "station": str(station),
-            "model": str(model_map.get(station, "unknown")),
+            "model": str(resolved_model_map.get(station, "unknown")),
             "status": (
                 "PASS"
                 if str(station) not in missing_turn_ids
@@ -548,7 +575,7 @@ def main() -> int:
     }
     complete = not missing_turn_ids and not incomplete_turn_ids
     summary = {
-        "schema_version": 3,
+        "schema_version": 4,
         "job_id": args.job_id,
         "run_group_id": args.run_group_id or args.job_id,
         "status": args.status,
@@ -566,6 +593,11 @@ def main() -> int:
             "output_usd_per_m": args.output_usd_per_m,
         },
         "model_calls": total_calls,
+        "models": sorted({
+            str(row["model"])
+            for row in rows
+            if str(row["model"]) != "unknown"
+        }),
         "station_wall_time_seconds": round(total_wall, 3),
         "station_active_time_seconds_summed": round(total_wall, 3),
         "timing_status": (

@@ -633,7 +633,8 @@ def command_init(args: argparse.Namespace) -> int:
         "target_country": args.target_country,
         "resolved_on_image_language": args.resolved_on_image_language,
         "created_at": now_iso(),
-        "source_folder": args.source_folder,
+        "source_folder": args.source_folder[0],
+        "source_folders": list(dict.fromkeys(args.source_folder)),
         "source_prompt_paths": list(dict.fromkeys(args.source_prompt)),
         "route_plan": route,
         "required_set": required_set,
@@ -948,7 +949,12 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--target-country")
     init.add_argument("--resolved-on-image-language")
     init.add_argument("--required-set", required=True, help="Comma-separated Prompt IDs, for example Prompt1,Prompt2")
-    init.add_argument("--source-folder", required=True)
+    init.add_argument(
+        "--source-folder",
+        action="append",
+        required=True,
+        help="Exact root source-package folder; repeat only for a compatible batch",
+    )
     init.add_argument(
         "--source-prompt",
         action="append",

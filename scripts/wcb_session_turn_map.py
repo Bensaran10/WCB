@@ -65,14 +65,10 @@ def collect_candidates(
                         "started_at": timestamp.isoformat(),
                         "completed_at": None,
                         "has_job": False,
-                        "has_delta": False,
-                        "has_incident": False,
                     }
                     turns.append(current)
             if current is not None:
                 current["has_job"] = current["has_job"] or contains(event, job_id)
-                current["has_delta"] = current["has_delta"] or contains(event, "DELTA_RUN")
-                current["has_incident"] = current["has_incident"] or contains(event, "INCIDENT_RUN")
             if event.get("type") == "event_msg" and payload.get("type") == "task_complete":
                 if current is not None:
                     current["completed_at"] = timestamp.isoformat() if timestamp else None
@@ -90,6 +86,14 @@ def main() -> int:
     parser.add_argument("--session-map", required=True)
     parser.add_argument("--after", required=True)
     parser.add_argument("--before", required=True)
+    parser.add_argument(
+        "--cost-bucket-map",
+        default="{}",
+        help=(
+            "Explicit JSON mapping of selected turn_id to normal_work, "
+            "delta_repair, or incident_overhead. Unmapped turns are normal_work."
+        ),
+    )
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
@@ -100,6 +104,15 @@ def main() -> int:
     session_map = json.loads(args.session_map)
     if not isinstance(session_map, dict):
         raise SystemExit("--session-map must be a JSON object")
+    explicit_buckets = json.loads(args.cost_bucket_map)
+    if not isinstance(explicit_buckets, dict):
+        raise SystemExit("--cost-bucket-map must be a JSON object")
+    valid_buckets = {"normal_work", "delta_repair", "incident_overhead"}
+    invalid_buckets = sorted(
+        {str(value) for value in explicit_buckets.values()} - valid_buckets
+    )
+    if invalid_buckets:
+        raise SystemExit(f"invalid cost buckets: {invalid_buckets}")
 
     turn_map: dict[str, list[str]] = {}
     bucket_map: dict[str, str] = {}
@@ -122,13 +135,7 @@ def main() -> int:
                 continue
             seen.add(turn_id)
             turn_map[str(station)].append(turn_id)
-            bucket = (
-                "incident_overhead"
-                if candidate["has_incident"]
-                else "delta_repair"
-                if candidate["has_delta"]
-                else "normal_work"
-            )
+            bucket = str(explicit_buckets.get(turn_id, "normal_work"))
             bucket_map[turn_id] = bucket
             evidence[str(station)].append({
                 "turn_id": turn_id,
@@ -137,8 +144,15 @@ def main() -> int:
                 "bucket": bucket,
             })
 
+    unknown_turn_ids = sorted(set(explicit_buckets) - seen)
+    if unknown_turn_ids:
+        raise SystemExit(
+            "--cost-bucket-map contains turn IDs outside the selected execution "
+            f"window: {unknown_turn_ids}"
+        )
+
     result = {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "PASS",
         "job_id": args.job_id,
         "execution_window": {"after": args.after, "before": args.before},
@@ -146,7 +160,7 @@ def main() -> int:
         "cost_bucket_map": bucket_map,
         "evidence": evidence,
         "deduplicated_turn_ids": sorted(set(duplicate_turn_ids)),
-        "selection_rule": "complete turn within exact window containing exact job_id; explicit DELTA_RUN/INCIDENT_RUN markers set cost bucket",
+        "selection_rule": "complete turn within exact window containing exact job_id; only an explicit turn_id bucket map may classify repair or incident cost",
     }
     output = Path(args.output)
     atomic_json(output, result)

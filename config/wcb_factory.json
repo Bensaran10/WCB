@@ -1,16 +1,12 @@
 {
-  "schema_version": 8,
-  "workflow_version": "2026.07.28.1",
+  "schema_version": 9,
+  "workflow_version": "2026.07.28.2",
   "workflow_activation": {
     "status": "ACTIVE",
-    "rule_update": "REVIEW_REFERENCE_LIBRARY_2026_07_28",
+    "rule_update": "NEWS_BATCH_EFFICIENCY_AND_LEDGER_ACCURACY_2026_07_28",
     "affected_stations": [
       "Agent00",
       "Agent01",
-      "Agent02",
-      "Agent02A",
-      "Agent02B",
-      "Agent02C",
       "Agent04",
       "Agent05",
       "Agent06",
@@ -24,19 +20,15 @@
     "rule_synced_stations": [
       "Agent00",
       "Agent01",
-      "Agent02",
-      "Agent02A",
-      "Agent02B",
-      "Agent02C",
       "Agent04",
       "Agent05",
       "Agent06",
       "Agent07"
     ],
     "rule_sync_progress": {
-      "status": "COMPLETED_ACTIVE",
-      "confirmed_at_bangkok": "2026-07-28T10:51:41+0700",
-      "confirmation": "STANDBY_MODEL_PREFLIGHT_AND_ACTIVATION_CONFIRMED_REVIEW_REFERENCE_LIBRARY_2026_07_28"
+      "status": "SYNCED_ACTIVE",
+      "confirmed_at_bangkok": "2026-07-28T12:26:13+0700",
+      "confirmation": "USER_ORDERED_RULE_UPDATE_AND_TEST_RUN"
     },
     "pending_user_rotation_stations": [],
     "last_rotation": {
@@ -53,11 +45,11 @@
       "next_action": "NONE"
     },
     "last_rule_sync": {
-      "completed_at_bangkok": "2026-07-28T10:51:41+0700",
-      "trigger": "EXPLICIT_USER_RULE_UPDATE",
-      "affected_station_count": 10,
+      "completed_at_bangkok": "2026-07-28T12:26:13+0700",
+      "trigger": "EXPLICIT_USER_RULE_UPDATE_AND_TEST_RUN",
+      "affected_station_count": 6,
       "new_threads_created_then_archived": 0,
-      "existing_threads_rule_update_status": "STANDBY_CONFIRMED_REVIEW_REFERENCE_LIBRARY_2026_07_28",
+      "existing_threads_rule_update_status": "STANDBY_CONFIRMED_NEWS_BATCH_EFFICIENCY_AND_LEDGER_ACCURACY_2026_07_28",
       "model_preflight_status": "PASS",
       "next_action": "NONE"
     }
@@ -152,6 +144,27 @@
     "forbid_shadow_station_reads": true,
     "forbid_repeated_active_snapshots": true,
     "exception_fact": "pm_budget_exception"
+  },
+  "news_batch_efficiency": {
+    "enabled": true,
+    "job_types": [
+      "news",
+      "cover"
+    ],
+    "minimum_compatible_source_packages": 2,
+    "batch_script": "scripts/wcb_news_batch_queue.py",
+    "compatibility_fields": [
+      "job_type",
+      "target_country",
+      "resolved_on_image_language",
+      "route_plan"
+    ],
+    "source_mapping": "one source package maps to one PromptN",
+    "single_job_per_compatible_user_request": true,
+    "per_prompt_imagegen_call_required": true,
+    "per_prompt_checksum_qc_required": true,
+    "single_batch_finalization_and_token_ledger": true,
+    "incompatible_packages_action": "split into separate compatible batches"
   },
   "review_efficiency": {
     "job_types": [
@@ -768,6 +781,10 @@
     "exact_execution_window_required": true,
     "explicit_turn_id_map_required": true,
     "deduplicate_turn_ids": true,
+    "cost_bucket_classification": "explicit_turn_id_map_only",
+    "text_marker_classification_allowed": false,
+    "unmapped_turn_bucket": "normal_work",
+    "model_source": "registered_station_tasks.{station}.expected_model",
     "cost_buckets": [
       "normal_work",
       "delta_repair",
