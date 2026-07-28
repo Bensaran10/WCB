@@ -47,13 +47,14 @@
 - Agent02/05 outputs always pass Resize. Review/article-image then passes Logo; news/cover never gets the WCB website logo. Deterministic steps add no generated content.
 - PASS requires configured score with no critical defect, including asset fidelity, visible Safe-Zone placeholders, unsupported text/claims, and quality below a scoped review reference. References are style/layout/quality targets only; Brief/Notes/Evidence remain factual authority.
 - For review/article-image rejection, use `wcb_repair_quota.py` before any `DELTA_RUN`: rounds 0 and 1 may authorize 1 and 2; failed round 2 requires a Stop Brief and checksum-bound Agent04 partial-QC path. Cost/call warnings never reduce this quota.
+- QC/export is Prompt-level, not all-or-nothing. Any Prompt with checksum-bound Agent04 `QC_PASS_READY_FOR_WEBP_EXPORT` must proceed to locked WebP in the main output; failed Prompts continue repair/Stop Brief independently and must not block already passed Prompts.
 - Delta reuse is dependency-hash gated. Agent06/04 inspect only invalidated Prompts and checkpoint matching PASS/NO_VISIBLE_TEXT facts; global dependency changes require full recheck.
 - Lower-cost model routing is shadow-only until the configured quality sample passes and the user activates it.
 
 ## PM Finalization And Cleanup
 
 - Before export, lock one output directory and every Brief/source WebP filename, block non-locked duplicates, lint the Brief, run the pre-export guard, and require checksum-bound Agent04 PASS plus `PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER` for each PNG. Language/context/PM visual checks are never export authority.
-- For terminal review STOP, only Agent04's canonical partial-QC subset may export with locked names; retain STOP, do not move sources or terminal-clean.
+- For review partial delivery, PM exports every Agent04-approved Prompt with locked names into the main output. Prompts that fail after repair round 2 get a Stop Brief in the same output package; retain non-final job state until all Prompts are either exported or stopped, and do not move sources or terminal-clean unfinished/test work.
 - Final output contains only locked WebPs and the linted Brief. PM moves the recorded complete source package(s) only with `wcb_move_completed_prompts.py` and never guesses paths.
 - Generate canonical timing before the token ledger, archive the Markdown ledger, then run group rollup. Token warnings never remove outputs or block valid QC.
 - `FINAL_DONE` creates exactly one Thai human report at the configured Bangkok-date path. It requires final evidence, token archive, source move status `MOVED`/`ALREADY_DONE` when recorded, station release, and cleanup facts.

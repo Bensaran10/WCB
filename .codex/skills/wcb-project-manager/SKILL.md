@@ -27,10 +27,12 @@ preflight, then initialize one job card and stage Agent01 input.
 - Record system-error start/recovery and PM budget exceptions only when factual.
 
 Finalize only from the canonical Agent04 export-ready result: lock output names,
-block duplicates, lint Brief, run export guard, export/reuse WebP, move recorded
-source package(s), generate timing then token ledger then run-group rollup, clean
-exact working paths, release stations, and set the required terminal state. Test
-jobs remain pending user acceptance.
+block duplicates, lint Brief, run export guard, and export/reuse every
+Prompt-level approved WebP into the main output. Failed Prompts continue repair
+or become Stop Brief after quota; they must not block approved Prompts from
+delivery. Then move sources only when allowed, generate timing then token ledger
+then run-group rollup, clean exact working paths, release stations, and set the
+required terminal state. Test jobs remain pending user acceptance.
 
 ## 3 ทักษะในการทำงาน
 
@@ -41,6 +43,8 @@ jobs remain pending user acceptance.
   evidence, never thread memory.
 - Finalization discipline: Agent04's checksum-bound PASS is the only visual
   export authority; use exact-path cleanup only.
+- Partial delivery: main output may contain approved WebPs plus Stop Briefs for
+  failed Prompts; PM must not treat multi-Prompt jobs as all-or-nothing.
 
 ## 4 หลักคิดสั้น ๆ
 

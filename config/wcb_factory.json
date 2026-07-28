@@ -1,16 +1,13 @@
 {
   "schema_version": 9,
-  "workflow_version": "2026.07.28.2",
+  "workflow_version": "2026.07.28.3",
   "workflow_activation": {
     "status": "ACTIVE",
-    "rule_update": "NEWS_BATCH_EFFICIENCY_AND_LEDGER_ACCURACY_2026_07_28",
+    "rule_update": "PROMPT_LEVEL_QC_PARTIAL_DELIVERY_2026_07_28",
     "affected_stations": [
       "Agent00",
-      "Agent01",
       "Agent04",
-      "Agent05",
-      "Agent06",
-      "Agent07"
+      "Agent02"
     ],
     "auto_rotation_allowed": false,
     "activation_requires_user_command": true,
@@ -19,16 +16,13 @@
     "pending_rule_update": null,
     "rule_synced_stations": [
       "Agent00",
-      "Agent01",
       "Agent04",
-      "Agent05",
-      "Agent06",
-      "Agent07"
+      "Agent02"
     ],
     "rule_sync_progress": {
       "status": "SYNCED_ACTIVE",
-      "confirmed_at_bangkok": "2026-07-28T12:26:13+0700",
-      "confirmation": "USER_ORDERED_RULE_UPDATE_AND_TEST_RUN"
+      "confirmed_at_bangkok": "2026-07-28T14:30:22+0700",
+      "confirmation": "USER_ORDERED_PROMPT_LEVEL_REVIEW_TEST_OUTPUT"
     },
     "pending_user_rotation_stations": [],
     "last_rotation": {
