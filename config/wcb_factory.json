@@ -1,9 +1,9 @@
 {
   "schema_version": 8,
-  "workflow_version": "2026.07.27.9",
+  "workflow_version": "2026.07.28.1",
   "workflow_activation": {
     "status": "ACTIVE",
-    "rule_update": "CRITICAL_LOGO_SAFE_ZONE_EXPORT_GATE_2026_07_27",
+    "rule_update": "REVIEW_REFERENCE_LIBRARY_2026_07_28",
     "affected_stations": [
       "Agent00",
       "Agent01",
@@ -11,8 +11,10 @@
       "Agent02A",
       "Agent02B",
       "Agent02C",
+      "Agent04",
+      "Agent05",
       "Agent06",
-      "Agent04"
+      "Agent07"
     ],
     "auto_rotation_allowed": false,
     "activation_requires_user_command": true,
@@ -26,13 +28,15 @@
       "Agent02A",
       "Agent02B",
       "Agent02C",
+      "Agent04",
+      "Agent05",
       "Agent06",
-      "Agent04"
+      "Agent07"
     ],
     "rule_sync_progress": {
       "status": "COMPLETED_ACTIVE",
-      "confirmed_at_bangkok": "2026-07-27T14:06:14+07:00",
-      "confirmation": "STANDBY_MODEL_PREFLIGHT_AND_ACTIVATION_CONFIRMED_CRITICAL_LOGO_SAFE_ZONE_EXPORT_GATE_2026_07_27"
+      "confirmed_at_bangkok": "2026-07-28T10:51:41+0700",
+      "confirmation": "STANDBY_MODEL_PREFLIGHT_AND_ACTIVATION_CONFIRMED_REVIEW_REFERENCE_LIBRARY_2026_07_28"
     },
     "pending_user_rotation_stations": [],
     "last_rotation": {
@@ -49,11 +53,11 @@
       "next_action": "NONE"
     },
     "last_rule_sync": {
-      "completed_at_bangkok": "2026-07-27T14:04:49+07:00",
+      "completed_at_bangkok": "2026-07-28T10:51:41+0700",
       "trigger": "EXPLICIT_USER_RULE_UPDATE",
-      "affected_station_count": 8,
+      "affected_station_count": 10,
       "new_threads_created_then_archived": 0,
-      "existing_threads_rule_update_status": "STANDBY_CONFIRMED_CRITICAL_LOGO_SAFE_ZONE_EXPORT_GATE_2026_07_27",
+      "existing_threads_rule_update_status": "STANDBY_CONFIRMED_REVIEW_REFERENCE_LIBRARY_2026_07_28",
       "model_preflight_status": "PASS",
       "next_action": "NONE"
     }
@@ -176,6 +180,40 @@
     "final_webp_filename_required": true,
     "final_webp_filename_source": "Brief/source package",
     "prompt_number_final_webp_forbidden": true
+  },
+  "review_reference_policy": {
+    "enabled": true,
+    "job_types": [
+      "review",
+      "article_image"
+    ],
+    "library_root": "Theme & Reference/รูปภาพรีวิว_จัดหมวดหมู่",
+    "capacity_source": "folder_name",
+    "capacity_folder_patterns": {
+      "ภาพประกอบ 1 รูป": 1,
+      "ภาพประกอบ 2 รูป": 2,
+      "ภาพประกอบ 3 รูป": 3
+    },
+    "owner_station": "Agent01",
+    "producer_search_allowed": false,
+    "qc_owner_station": "Agent04",
+    "reference_role": "style_layout_composition_quality_only",
+    "facts_authority": "Brief/Notes/Evidence/job-card only",
+    "quality_target": "generated image must match or exceed the selected reference in polish, hierarchy, readability, and broker-review usefulness",
+    "manifest_fields": [
+      "reference_paths_by_prompt",
+      "reference_capacity_by_prompt",
+      "reference_role_by_prompt",
+      "reference_quality_target_by_prompt",
+      "reference_status_by_prompt"
+    ],
+    "contract_fields": [
+      "reference_paths_by_prompt",
+      "reference_capacity_by_prompt",
+      "reference_role_by_prompt",
+      "reference_quality_target_by_prompt",
+      "reference_status_by_prompt"
+    ]
   },
   "asset_fidelity_policy": {
     "generation_tool": "imagegen",

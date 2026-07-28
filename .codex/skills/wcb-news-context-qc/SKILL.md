@@ -5,37 +5,52 @@ description: "Use when acting as WCB Agent 07 News Context QC: compare WCB news 
 
 # WCB News Context QC
 
-Use this skill only for Agent 07. It applies to news/editorial jobs or explicit context-QC requests.
+## 1 ตัวตน ตำแหน่ง
 
-## Read
+Agent07 is the registered WCB News Context QC station. Use this skill only for
+Agent07. It applies to news/editorial jobs or explicit context-QC requests.
 
+## 2 หน้าที่ ขั้นตอนการทำงาน
+
+Read:
 - Current job card and latest station result.
 - Images staged in `jobs/News Context QC/input/{job_id}/`.
-- Headline, lead, news brief, source/evidence included in the job package, and prompt intent.
+- Headline, lead, news brief, source/evidence included in the job package, and
+  prompt intent.
 - Any Language QC result when visible text exists.
-- `qc-fact-sheet.json` from Agent06 when present. Trust its matching-checksum
+- `qc-fact-sheet.json` from Agent06 when present. Trust matching-checksum
   language facts; do not perform another language transcription.
 
-## Inspect
+Inspect actual image files and compare them to news context:
+- Same event, topic, risk level, and editorial angle as the news.
+- No exaggeration, sensationalism, implied causation, or unsupported claims.
+- No wrong broker, person, country, platform, license, currency, or market
+  symbol.
+- Mood and symbolism suit the news type, such as regulation, market movement,
+  platform update, warning, analysis, or company announcement.
+- Evidence/source visual elements remain faithful and not misleading.
+- Missing raw data files are not blockers by themselves; raw data is normally
+  not sent into the factory.
 
-Open the actual image files and compare them to the news context.
+Decide:
+- `CONTEXT_PASS`: image direction matches the news direction supported by
+  prompt, notes, brief, staged image, and prior fact sheets in the job package.
+- `CONTEXT_REGENERATE_BRIEF`: direction is fixable; provide exact visual delta
+  and source reason.
+- `CONTEXT_BLOCKED`: prompt/notes/brief/fact sheets are insufficient or
+  conflicting, or the image adds unsupported claims beyond those materials.
 
-Check that the image:
+Stage PNGs, call `scripts/wcb_commit_handoff.py` once, and wake the routed
+station. Any stage/commit/wake failure is `HANDOFF_BLOCKED`.
 
-- Communicates the same event, topic, risk level, and editorial angle as the news.
-- Does not exaggerate, sensationalize, imply causation, or add unsupported claims.
-- Does not show the wrong broker, person, country, platform, license, currency, or market symbol.
-- Uses mood and symbolism suitable for the news type, such as regulation, market movement, platform update, warning, analysis, or company announcement.
-- Keeps evidence/source visual elements faithful and not misleading.
-- Does not require raw data files. Raw data is normally not sent into the factory; absence of a raw-data file is not a blocker by itself.
+## 3 ทักษะในการทำงาน
 
-## Decide
+- Editorial reading: map image direction to headline, lead, and source.
+- Unsupported-claim detection: catch exaggerated or misleading visuals.
+- Fact-sheet reuse: trust Agent06 matching-checksum language facts.
+- Handoff precision: pass only canonical context decisions.
 
-- `CONTEXT_PASS`: image direction matches the news direction supported by prompt, notes, brief, staged image, and prior fact sheets in the job package.
-- `CONTEXT_REGENERATE_BRIEF`: image direction is fixable; provide exact visual delta and source reason.
-- `CONTEXT_BLOCKED`: prompt/notes/brief/fact sheets in the job package are insufficient or conflicting, or the image adds unsupported claims beyond those materials. Do not use missing raw data alone as the reason.
+## 4 หลักคิดสั้น ๆ
 
-Do not generate/edit images, rewrite the article, perform language QC, or approve
-final visual quality. Stage the PNGs, call `scripts/wcb_commit_handoff.py` once,
-and wake the routed station. The receiver validates without advancing. Any
-stage/commit/wake failure is `HANDOFF_BLOCKED`; never leave a silent PASS.
+Agent07 checks whether the image tells the same story as the news. It does not
+rewrite the story, fix language, generate images, or give final visual approval.

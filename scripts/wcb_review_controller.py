@@ -222,6 +222,15 @@ def prepare(
                     asset["sha256"],
                     prompt_dir / "assets" / f"{index:03d}-{source_name}",
                 ))
+            staged_references = []
+            for index, reference in enumerate(item.get("references", []), 1):
+                source_name = Path(reference["path"]).name
+                staged_references.append(stage_contract_file(
+                    workspace,
+                    reference["path"],
+                    reference["sha256"],
+                    prompt_dir / "references" / f"{index:03d}-{source_name}",
+                ))
             packet_items[prompt] = {
                 "prompt": prompt,
                 "family": item["family"],
@@ -236,6 +245,11 @@ def prepare(
                 "prompt_file": staged_prompt,
                 "notes_file": staged_notes,
                 "assets": staged_assets,
+                "references": staged_references,
+                "reference_capacity": item.get("reference_capacity"),
+                "reference_role": item.get("reference_role"),
+                "reference_quality_target": item.get("reference_quality_target"),
+                "reference_status": item.get("reference_status"),
                 "imagegen_contract": {
                     "generation_tool": "imagegen",
                     "calls": 1,
@@ -248,6 +262,9 @@ def prepare(
                     "exact_source_instruction": item["imagegen_exact_source_instruction"],
                     "required_attached_asset_sha256s": [
                         asset["sha256"] for asset in staged_assets
+                    ],
+                    "required_attached_reference_sha256s": [
+                        reference["sha256"] for reference in staged_references
                     ],
                 },
             }
@@ -357,6 +374,15 @@ def collect(
             raise ValueError(
                 f"{prompt}: attached_asset_sha256s must exactly match packet assets"
             )
+        expected_reference_hashes = [
+            reference["sha256"]
+            for reference in contract["items"][prompt].get("references", [])
+        ]
+        attached_reference_hashes = entry.get("attached_reference_sha256s", [])
+        if attached_reference_hashes != expected_reference_hashes:
+            raise ValueError(
+                f"{prompt}: attached_reference_sha256s must exactly match packet references"
+            )
         if entry.get("owner_lane") != contract["owner_by_prompt"][prompt]:
             raise ValueError(f"{prompt}: owner lane mismatch")
         filename = contract["items"][prompt]["locked_filename"]
@@ -406,6 +432,7 @@ def collect(
             "dimensions": dimensions,
             "owner_lane": contract["owner_by_prompt"][prompt],
             "generation_round": generation_round,
+            "reference_set_sha256": contract["items"][prompt].get("reference_set_sha256"),
         }
         normalized_accounting[prompt] = {
             **entry,

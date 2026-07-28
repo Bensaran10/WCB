@@ -167,6 +167,26 @@ def resolved_language(card: dict[str, Any]) -> str:
     ).strip()
 
 
+def reference_capacity_for_path(
+    path: Path,
+    workspace: Path,
+    config: dict[str, Any],
+) -> int | None:
+    policy = config.get("review_reference_policy", {})
+    library_root = (workspace / str(policy.get("library_root") or "")).resolve()
+    try:
+        relative_parts = path.resolve().relative_to(library_root).parts
+    except ValueError:
+        return None
+    patterns = policy.get("capacity_folder_patterns", {})
+    if not isinstance(patterns, dict):
+        return None
+    for folder, capacity in patterns.items():
+        if str(folder) in relative_parts and isinstance(capacity, int):
+            return int(capacity)
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--job-card", required=True)
@@ -198,6 +218,11 @@ def main() -> int:
         "prompt_paths_by_prompt",
         "notes_paths_by_prompt",
         "asset_paths_by_prompt",
+        "reference_paths_by_prompt",
+        "reference_capacity_by_prompt",
+        "reference_role_by_prompt",
+        "reference_quality_target_by_prompt",
+        "reference_status_by_prompt",
         "visible_text_by_prompt",
         "on_image_language_by_prompt",
         "cover_alt_by_prompt",
@@ -344,6 +369,60 @@ def main() -> int:
                 raise SystemExit(
                     f"{prompt}: prompt missing exact imagegen source-fidelity instruction"
                 )
+        raw_references = maps["reference_paths_by_prompt"][prompt]
+        if not isinstance(raw_references, list):
+            raise SystemExit(f"{prompt}: reference_paths must be an array")
+        reference_status = str(maps["reference_status_by_prompt"][prompt] or "").strip()
+        reference_role = str(maps["reference_role_by_prompt"][prompt] or "").strip()
+        reference_quality_target = str(
+            maps["reference_quality_target_by_prompt"][prompt] or ""
+        ).strip()
+        raw_reference_capacity = maps["reference_capacity_by_prompt"][prompt]
+        reference_capacity = (
+            int(raw_reference_capacity)
+            if isinstance(raw_reference_capacity, int)
+            and not isinstance(raw_reference_capacity, bool)
+            else None
+        )
+        reference_rows = []
+        seen_references: set[str] = set()
+        for index, raw_reference in enumerate(raw_references, 1):
+            reference = resolve_file(
+                raw_reference,
+                workspace,
+                f"{prompt}.reference[{index}]",
+            )
+            inferred_capacity = reference_capacity_for_path(reference, workspace, config)
+            if inferred_capacity is None:
+                raise SystemExit(
+                    f"{prompt}: reference must be under configured review reference library"
+                )
+            if reference_capacity is None or reference_capacity != inferred_capacity:
+                raise SystemExit(
+                    f"{prompt}: reference capacity must match reference folder capacity"
+                )
+            reference_relative = relative(reference, workspace)
+            if reference_relative in seen_references:
+                raise SystemExit(
+                    f"{prompt}: duplicate reference path {reference_relative}"
+                )
+            seen_references.add(reference_relative)
+            reference_rows.append({
+                "path": reference_relative,
+                "sha256": sha256_file(reference),
+                "capacity": inferred_capacity,
+                "role": reference_role,
+                "quality_target": reference_quality_target,
+            })
+        if reference_rows:
+            if not reference_role:
+                raise SystemExit(f"{prompt}: reference role is required")
+            if not reference_quality_target:
+                raise SystemExit(f"{prompt}: reference quality target is required")
+        elif reference_status.upper() not in {"NO_FIT", "NOT_SELECTED", "NONE"}:
+            raise SystemExit(
+                f"{prompt}: empty reference_paths requires reference_status=NO_FIT"
+            )
         if str(maps["on_image_language_by_prompt"][prompt]).strip() != resolved_on_image_language:
             raise SystemExit(
                 f"{prompt}: on-image language must exactly match resolved_on_image_language"
@@ -371,6 +450,12 @@ def main() -> int:
             "notes_sha256": sha256_file(notes_path),
             "assets": asset_rows,
             "asset_set_sha256": sha256_json(asset_rows),
+            "references": reference_rows,
+            "reference_set_sha256": sha256_json(reference_rows),
+            "reference_capacity": reference_capacity,
+            "reference_role": reference_role,
+            "reference_quality_target": reference_quality_target,
+            "reference_status": reference_status,
             "visible_text": maps["visible_text_by_prompt"][prompt],
             "on_image_language": resolved_on_image_language,
             "cover_alt": cover_alt,
@@ -423,6 +508,11 @@ def main() -> int:
         "style_sha256": sha256_file(style),
         "logo_asset": relative(logo_asset, workspace),
         "logo_asset_sha256": sha256_file(logo_asset),
+        "review_reference_policy": {
+            "library_root": config.get("review_reference_policy", {}).get("library_root"),
+            "reference_role": config.get("review_reference_policy", {}).get("reference_role"),
+            "quality_target": config.get("review_reference_policy", {}).get("quality_target"),
+        },
         "items": items,
     }
     contract_sha256 = sha256_json(contract_core)

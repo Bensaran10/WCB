@@ -348,6 +348,7 @@ def main() -> int:
             "brief_sha256": contract["brief_sha256"],
             "style_sha256": contract["style_sha256"],
             "asset_set_sha256": item["asset_set_sha256"],
+            "reference_set_sha256": item.get("reference_set_sha256"),
             "producer_sha256": required_hashes["producer_sha256"],
             "resized_sha256": required_hashes["resized_sha256"],
             "logo_asset_sha256": contract["logo_asset_sha256"],
@@ -364,6 +365,11 @@ def main() -> int:
             "cover_alt": item["cover_alt"],
             "cover_caption": item["cover_caption"],
             "source_assets": item.get("assets", []),
+            "source_references": item.get("references", []),
+            "reference_capacity": item.get("reference_capacity"),
+            "reference_role": item.get("reference_role"),
+            "reference_quality_target": item.get("reference_quality_target"),
+            "reference_status": item.get("reference_status"),
             "imagegen_exact_source_instruction": item.get(
                 "imagegen_exact_source_instruction"
             ),

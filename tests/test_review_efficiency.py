@@ -89,10 +89,16 @@ class ReviewFixture:
         self.manifest_path = self.agent01_dir / "prompt-checker-manifest.json"
         self.contract_path = self.agent01_dir / "review-generation-contract.json"
         self.logo_asset = root / "assets/Brand Logo/Logo WCB.png"
+        self.reference_asset = (
+            root
+            / "Theme & Reference/รูปภาพรีวิว_จัดหมวดหมู่/ภาพประกอบ 1 รูป/1evidence.png"
+        )
         self.brief = self.agent01_dir / "brief.md"
         self.style = self.agent01_dir / "batch-style-guide.md"
         self.logo_asset.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGBA", (50, 20), (20, 39, 31, 255)).save(self.logo_asset)
+        self.reference_asset.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1024, 576), (70, 80, 90)).save(self.reference_asset)
         self.brief.parent.mkdir(parents=True, exist_ok=True)
         brief_lines = [
             "Target Language: English | Target Country: America",
@@ -118,6 +124,19 @@ class ReviewFixture:
                 "contract_path": "jobs/Prompt checker/output/{job_id}/review-generation-contract.json",
                 "registered_lanes": ["Agent02A", "Agent02B", "Agent02C"],
                 "owner_assignment": "stable_contiguous_balanced",
+            },
+            "review_reference_policy": {
+                "enabled": True,
+                "library_root": "Theme & Reference/รูปภาพรีวิว_จัดหมวดหมู่",
+                "capacity_folder_patterns": {
+                    "ภาพประกอบ 1 รูป": 1,
+                    "ภาพประกอบ 2 รูป": 2,
+                    "ภาพประกอบ 3 รูป": 3,
+                },
+                "reference_role": "style_layout_composition_quality_only",
+                "quality_target": (
+                    "generated image must match or exceed reference quality"
+                ),
             },
             "asset_fidelity_policy": {
                 "imagegen_exact_source_instruction": FIDELITY_INSTRUCTION,
@@ -181,6 +200,11 @@ class ReviewFixture:
             "prompt_paths_by_prompt": {},
             "notes_paths_by_prompt": {},
             "asset_paths_by_prompt": {},
+            "reference_paths_by_prompt": {},
+            "reference_capacity_by_prompt": {},
+            "reference_role_by_prompt": {},
+            "reference_quality_target_by_prompt": {},
+            "reference_status_by_prompt": {},
             "visible_text_by_prompt": {},
             "on_image_language_by_prompt": {},
             "cover_alt_by_prompt": {},
@@ -209,6 +233,17 @@ class ReviewFixture:
             maps["prompt_paths_by_prompt"][prompt] = str(prompt_file.relative_to(root))
             maps["notes_paths_by_prompt"][prompt] = str(notes_file.relative_to(root))
             maps["asset_paths_by_prompt"][prompt] = [str(asset_file.relative_to(root))]
+            maps["reference_paths_by_prompt"][prompt] = [
+                str(self.reference_asset.relative_to(root))
+            ]
+            maps["reference_capacity_by_prompt"][prompt] = 1
+            maps["reference_role_by_prompt"][prompt] = (
+                "style_layout_composition_quality_only"
+            )
+            maps["reference_quality_target_by_prompt"][prompt] = (
+                "generated image must match or exceed reference quality"
+            )
+            maps["reference_status_by_prompt"][prompt] = "SELECTED"
             maps["visible_text_by_prompt"][prompt] = [f"TEXT {prompt}"]
             maps["on_image_language_by_prompt"][prompt] = "English"
             maps["cover_alt_by_prompt"][prompt] = (
@@ -285,6 +320,10 @@ class ReviewFixture:
                 "other_composition_tools_used": False,
                 "attached_asset_sha256s": [
                     asset["sha256"] for asset in contract["items"][prompt]["assets"]
+                ],
+                "attached_reference_sha256s": [
+                    reference["sha256"]
+                    for reference in contract["items"][prompt]["references"]
                 ],
                 "output_file": f"{prompt}.png",
             }
@@ -375,6 +414,8 @@ class ReviewFixture:
             expected_final = contract["items"][prompt]["final_webp_filename"]
             if packet["items"][prompt]["final_webp_filename"] != expected_final:
                 raise AssertionError("final WebP filename missing from QC packet")
+            if not packet["items"][prompt]["source_references"]:
+                raise AssertionError("reference metadata missing from QC packet")
 
 
 class ReviewEfficiencyTests(unittest.TestCase):
@@ -2044,8 +2085,19 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "PM_FINAL",
             ],
         )
-        self.assertEqual(config["workflow_activation"]["status"], "ACTIVE")
+        self.assertEqual(
+            config["workflow_activation"]["status"],
+            "ACTIVE",
+        )
         self.assertTrue(config["workflow_activation"]["new_job_dispatch_allowed"])
+        self.assertEqual(
+            config["workflow_activation"]["pending_action"],
+            "NONE",
+        )
+        self.assertEqual(
+            config["workflow_activation"]["rule_sync_progress"]["status"],
+            "COMPLETED_ACTIVE",
+        )
         agent05 = (REPO / ".codex/agents/05-news-cover-producer.toml").read_text(encoding="utf-8")
         self.assertNotIn("wcb_review_controller", agent05)
 
