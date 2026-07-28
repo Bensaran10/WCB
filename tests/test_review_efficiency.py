@@ -23,6 +23,31 @@ FIDELITY_INSTRUCTION = (
     "proportion, UI element, or layout inside the attached image. Only scale "
     "and place the original attached image within the final composition."
 )
+LOGO_SAFE_ZONE_INSTRUCTION = (
+    "Keep the entire website-logo Safe Zone visually indistinguishable from "
+    "the surrounding background. Do not draw any dashed, dotted, or solid "
+    "outline; corner marks; box; frame; panel; badge; mask; glow; shadow; "
+    "highlight; placeholder; guide; label; or other visible boundary in or "
+    "around the Safe Zone."
+)
+SAFE_ZONE_FORBIDDEN_ARTIFACTS = [
+    "dashed_outline",
+    "dotted_outline",
+    "solid_outline",
+    "corner_marks",
+    "box",
+    "frame",
+    "panel",
+    "badge",
+    "mask",
+    "glow",
+    "shadow",
+    "highlight",
+    "placeholder",
+    "guide",
+    "label",
+    "other_visible_boundary",
+]
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -97,6 +122,13 @@ class ReviewFixture:
             "asset_fidelity_policy": {
                 "imagegen_exact_source_instruction": FIDELITY_INSTRUCTION,
             },
+            "logo_safe_zone_policy": {
+                "exact_generation_instruction": LOGO_SAFE_ZONE_INSTRUCTION,
+                "required_visual_status": (
+                    "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER"
+                ),
+                "forbidden_visible_artifacts": SAFE_ZONE_FORBIDDEN_ARTIFACTS,
+            },
             "pii_policy": {
                 "block_only_secret_types": [
                     "password",
@@ -166,7 +198,10 @@ class ReviewFixture:
             notes_file = source_dir / "notes.md"
             asset_file = source_dir / "asset.png"
             prompt_file.write_text(
-                f"prompt {prompt}\n\n{FIDELITY_INSTRUCTION}\n",
+                (
+                    f"prompt {prompt}\n\n{FIDELITY_INSTRUCTION}\n\n"
+                    f"{LOGO_SAFE_ZONE_INSTRUCTION}\n"
+                ),
                 encoding="utf-8",
             )
             notes_file.write_text(f"notes {prompt}", encoding="utf-8")
@@ -186,7 +221,10 @@ class ReviewFixture:
                 "requires_redaction": False,
                 "redaction_verified": False,
             }
-            maps["logo_safe_zone_by_prompt"][prompt] = {"text_bbox": [0, 0, 700, 200]}
+            maps["logo_safe_zone_by_prompt"][prompt] = {
+                "text_bbox": [0, 0, 700, 200],
+                "instruction": LOGO_SAFE_ZONE_INSTRUCTION,
+            }
             maps["locked_filenames"][prompt] = f"{prompt}.png"
             maps["final_webp_filenames"][prompt] = f"{JOB_ID}_{prompt.lower()}_brief.webp"
             maps["family_by_prompt"][prompt] = "Family B"
@@ -424,9 +462,339 @@ class ReviewEfficiencyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture = ReviewFixture(Path(directory), prompts=1)
             prompt_path = fixture.root / fixture.manifest["prompt_paths_by_prompt"]["Prompt1"]
-            prompt_path.write_text("prompt without source fidelity rule\n", encoding="utf-8")
+            prompt_path.write_text(
+                (
+                    "prompt without source fidelity rule\n\n"
+                    f"{LOGO_SAFE_ZONE_INSTRUCTION}\n"
+                ),
+                encoding="utf-8",
+            )
             result = fixture.build_contract(expected=1)
             self.assertIn("missing exact imagegen source-fidelity instruction", result.stderr)
+
+    def test_prompt_and_manifest_require_exact_logo_safe_zone_instruction(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            prompt_path = (
+                fixture.root
+                / fixture.manifest["prompt_paths_by_prompt"]["Prompt1"]
+            )
+            prompt_path.write_text(
+                f"prompt\n\n{FIDELITY_INSTRUCTION}\n",
+                encoding="utf-8",
+            )
+            result = fixture.build_contract(expected=1)
+            self.assertIn(
+                "prompt missing exact logo Safe Zone instruction",
+                result.stderr,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            fixture.manifest["logo_safe_zone_by_prompt"]["Prompt1"][
+                "instruction"
+            ] = "Leave the corner empty."
+            write_json(fixture.manifest_path, fixture.manifest)
+            result = fixture.build_contract(expected=1)
+            self.assertIn(
+                "manifest must carry the exact configured instruction",
+                result.stderr,
+            )
+
+    def test_webp_export_requires_checksum_bound_agent04_safe_zone_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.json"
+            job_card = (
+                root
+                / "jobs/Project Manager/Report ประจำวัน"
+                / JOB_ID
+                / "job-card.json"
+            )
+            qc_report = root / "jobs/QC/Report" / JOB_ID
+            qc_output = root / "jobs/QC/output" / JOB_ID
+            qc_output.mkdir(parents=True)
+            source = qc_output / "Prompt1.png"
+            Image.new("RGB", (1024, 576), (20, 39, 31)).save(source)
+            digest = sha256(source)
+            final_name = "approved-final.webp"
+            required_safe_status = "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER"
+            config = {
+                "workflow_version": WORKFLOW,
+                "station_result_paths": {
+                    "Agent04": "jobs/QC/Report/{job_id}/station-result.json",
+                },
+                "logo_safe_zone_policy": {
+                    "required_visual_status": required_safe_status,
+                    "forbidden_visible_artifacts": (
+                        SAFE_ZONE_FORBIDDEN_ARTIFACTS
+                    ),
+                },
+                "final_output": {
+                    "pre_export_guard_path": (
+                        "jobs/Project Manager/Report ประจำวัน/{job_id}/"
+                        "webp-export-guard.json"
+                    ),
+                    "agent04_export_gate": {
+                        "allowed_result_statuses": [
+                            "QC_PASS_READY_FOR_WEBP_EXPORT",
+                            "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                        ],
+                        "required_next_station": "MCP_WEBP_EXPORT",
+                        "approved_png_dir": "jobs/QC/output/{job_id}",
+                        "required_safe_zone_visual_status": (
+                            required_safe_status
+                        ),
+                    },
+                },
+                "partial_stop_delivery": {"enabled": True},
+            }
+            write_json(config_path, config)
+            write_json(
+                job_card,
+                {
+                    "job_id": JOB_ID,
+                    "job_type": "review",
+                    "workflow_version": WORKFLOW,
+                    "required_set": ["Prompt1"],
+                    "state": {"status": "WAITING_MCP_WEBP_EXPORT"},
+                },
+            )
+
+            missing_result = run_script(
+                "wcb_webp_export_guard.py",
+                "--job-card",
+                str(job_card),
+                "--input-dir",
+                str(qc_output),
+                "--workspace",
+                str(root),
+                "--config",
+                str(config_path),
+                expected=1,
+            )
+            self.assertIn(
+                "canonical Agent04 station result is missing",
+                missing_result.stderr,
+            )
+
+            facts_path = qc_report / "visual-qc-fact-sheet.json"
+            manifest_path = qc_report / "qc-pass-manifest.json"
+            result_path = qc_report / "station-result.json"
+            safe_check = {
+                "status": required_safe_status,
+                "image_sha256": digest,
+                "inspected_full_frame": True,
+                "forbidden_artifacts_absent": (
+                    SAFE_ZONE_FORBIDDEN_ARTIFACTS
+                ),
+            }
+            write_json(
+                facts_path,
+                {
+                    "workflow_version": WORKFLOW,
+                    "job_id": JOB_ID,
+                    "station": "Agent04",
+                    "status": "QC_PASS_READY_FOR_WEBP_EXPORT",
+                    "images": [{
+                        "prompt": "Prompt1",
+                        "image_sha256": digest,
+                        "decision": "PASS",
+                        "critical_defects": [],
+                        "logo_safe_zone_visual_check": safe_check,
+                    }],
+                },
+            )
+            write_json(
+                manifest_path,
+                {
+                    "workflow_version": WORKFLOW,
+                    "job_id": JOB_ID,
+                    "station": "Agent04",
+                    "status": "QC_PASS_READY_FOR_WEBP_EXPORT",
+                    "done": ["Prompt1"],
+                    "approved_png_output_dir": str(
+                        qc_output.relative_to(root)
+                    ),
+                    "facts_path": str(facts_path.relative_to(root)),
+                    "approved_pngs": [{
+                        "prompt": "Prompt1",
+                        "path": str(source.relative_to(root)),
+                        "sha256": digest,
+                        "final_webp_filename": final_name,
+                        "logo_safe_zone_visual_status": (
+                            required_safe_status
+                        ),
+                    }],
+                },
+            )
+            write_json(
+                result_path,
+                {
+                    "workflow_version": WORKFLOW,
+                    "job_id": JOB_ID,
+                    "station": "Agent04",
+                    "status": "QC_PASS_READY_FOR_WEBP_EXPORT",
+                    "required_set": ["Prompt1"],
+                    "done": ["Prompt1"],
+                    "missing": [],
+                    "blocked": [],
+                    "manifest_path": str(manifest_path.relative_to(root)),
+                    "facts_path": str(facts_path.relative_to(root)),
+                    "next_station": "MCP_WEBP_EXPORT",
+                },
+            )
+            guarded = run_script(
+                "wcb_webp_export_guard.py",
+                "--job-card",
+                str(job_card),
+                "--input-dir",
+                str(qc_output),
+                "--workspace",
+                str(root),
+                "--config",
+                str(config_path),
+            )
+            guard_path = root / json.loads(guarded.stdout)["guard"]
+            guard = json.loads(guard_path.read_text(encoding="utf-8"))
+            self.assertEqual(guard["status"], "WEBP_EXPORT_GUARD_PASS")
+            self.assertEqual(
+                guard["approved_items"][0][
+                    "logo_safe_zone_visual_status"
+                ],
+                required_safe_status,
+            )
+
+            final_dir = root / "output"
+            export_manifest = root / "export-manifest.json"
+            exported = run_script(
+                "wcb_export_webp.py",
+                "--job-id",
+                JOB_ID,
+                "--job-card",
+                str(job_card),
+                "--guard",
+                str(guard_path),
+                "--input-dir",
+                str(qc_output),
+                "--output-dir",
+                str(final_dir),
+                "--workspace",
+                str(root),
+                "--manifest",
+                str(export_manifest),
+            )
+            self.assertEqual(json.loads(exported.stdout)["status"], "PASS")
+            self.assertTrue((final_dir / final_name).is_file())
+
+            Image.new("RGB", (1024, 576), (255, 0, 0)).save(source)
+            changed = run_script(
+                "wcb_export_webp.py",
+                "--job-id",
+                JOB_ID,
+                "--job-card",
+                str(job_card),
+                "--guard",
+                str(guard_path),
+                "--input-dir",
+                str(qc_output),
+                "--output-dir",
+                str(final_dir),
+                "--workspace",
+                str(root),
+                "--manifest",
+                str(export_manifest),
+                expected=1,
+            )
+            self.assertIn("guarded source checksum changed", changed.stderr)
+
+            Image.new("RGB", (1024, 576), (20, 39, 31)).save(source)
+            facts = json.loads(facts_path.read_text(encoding="utf-8"))
+            del facts["images"][0]["logo_safe_zone_visual_check"]
+            write_json(facts_path, facts)
+            missing_visual_pass = run_script(
+                "wcb_webp_export_guard.py",
+                "--job-card",
+                str(job_card),
+                "--input-dir",
+                str(qc_output),
+                "--workspace",
+                str(root),
+                "--config",
+                str(config_path),
+                expected=1,
+            )
+            self.assertIn(
+                "checksum-bound Safe Zone visual check is missing",
+                missing_visual_pass.stderr,
+            )
+
+            write_json(
+                job_card,
+                {
+                    "job_id": JOB_ID,
+                    "job_type": "review",
+                    "workflow_version": WORKFLOW,
+                    "required_set": ["Prompt1", "Prompt2"],
+                    "state": {"status": "STOP"},
+                },
+            )
+            facts["status"] = "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT"
+            facts["images"][0]["logo_safe_zone_visual_check"] = safe_check
+            write_json(facts_path, facts)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["status"] = "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT"
+            write_json(manifest_path, manifest)
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+            result.update({
+                "status": "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                "required_set": ["Prompt1", "Prompt2"],
+                "done": ["Prompt1"],
+                "missing": ["Prompt2"],
+                "blocked": [],
+            })
+            write_json(result_path, result)
+            partial_guard_path = guard_path
+            partial = run_script(
+                "wcb_webp_export_guard.py",
+                "--job-card",
+                str(job_card),
+                "--input-dir",
+                str(qc_output),
+                "--workspace",
+                str(root),
+                "--config",
+                str(config_path),
+            )
+            self.assertEqual(
+                json.loads(partial.stdout)["status"],
+                "WEBP_EXPORT_GUARD_PASS",
+            )
+            self.assertEqual(
+                json.loads(partial_guard_path.read_text(encoding="utf-8"))[
+                    "agent04_result_status"
+                ],
+                "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+            )
+
+            result["status"] = "LANGUAGE_PASS"
+            write_json(result_path, result)
+            language_only = run_script(
+                "wcb_webp_export_guard.py",
+                "--job-card",
+                str(job_card),
+                "--input-dir",
+                str(qc_output),
+                "--workspace",
+                str(root),
+                "--config",
+                str(config_path),
+                expected=1,
+            )
+            self.assertIn(
+                "Agent04 result status is not allowed by export gate",
+                language_only.stderr,
+            )
 
     def test_brief_lint_requires_clean_language_and_cover_pair_per_image(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1624,7 +1992,7 @@ class ReviewEfficiencyTests(unittest.TestCase):
             )
             self.assertFalse(target.exists())
 
-    def test_pending_activation_blocks_new_dispatch_and_news_route_is_unchanged(self) -> None:
+    def test_pending_config_blocks_while_active_factory_keeps_routes_unchanged(self) -> None:
         config = json.loads((REPO / "config/wcb_factory.json").read_text(encoding="utf-8"))
         pending_config = copy.deepcopy(config)
         pending_config["workflow_activation"]["status"] = "PENDING_USER_STATION_ROTATION"
@@ -1676,11 +2044,8 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "PM_FINAL",
             ],
         )
-        self.assertEqual(
-            config["workflow_activation"]["status"],
-            "PENDING_USER_STATION_ROTATION",
-        )
-        self.assertFalse(config["workflow_activation"]["new_job_dispatch_allowed"])
+        self.assertEqual(config["workflow_activation"]["status"], "ACTIVE")
+        self.assertTrue(config["workflow_activation"]["new_job_dispatch_allowed"])
         agent05 = (REPO / ".codex/agents/05-news-cover-producer.toml").read_text(encoding="utf-8")
         self.assertNotIn("wcb_review_controller", agent05)
 

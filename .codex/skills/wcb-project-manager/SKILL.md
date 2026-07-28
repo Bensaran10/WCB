@@ -47,24 +47,30 @@ station when free.
 
 ## Finalize
 
-After complete `QC_PASS_READY_FOR_WEBP_EXPORT`:
+After complete `QC_PASS_READY_FOR_WEBP_EXPORT`, or a canonical Agent04
+`PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT` for terminal partial delivery:
 
 1. Resolve and record `locked_final_output_dir` and the locked final WebP filename for every required Prompt from the approved Brief/source metadata. Use `locked_final_webp_filename` for a one-image job or `locked_final_webp_filenames` as a Prompt-to-filename map for multi-image jobs. Block if any final filename is missing or equals a Prompt-number fallback such as `Prompt1.webp`.
 2. Scan for duplicate existing final WebP paths and block as `DUPLICATE_FINAL_OUTPUT_BLOCKED` before exporting if a non-locked path exists.
 3. Run `scripts/wcb_brief_lint.py` on the approved Brief. Require one Cover pair
    under every image and resolved-language consistency; return failures to
    Agent01 instead of authoring metadata.
-4. Export/verify final WebP files only into the locked output path with the
-   locked final filenames, or reuse matching locked files; place the linted
-   Brief there.
-5. Record final paths/checksums/status, Bangkok finalization date, token/cost facts, and any `pm_budget_exception`; set `FINALIZING`.
-6. Move the recorded source package with `scripts/wcb_move_completed_prompts.py` and record its result.
-7. Run `scripts/wcb_job_timing.py --record-job-facts` with the exact job start/end window,
+4. Run `scripts/wcb_webp_export_guard.py` against the canonical Agent04 result,
+   manifest, fact sheet, and exact `jobs/QC/output/{job_id}` PNG set. Require
+   `WEBP_EXPORT_GUARD_PASS` before exporting or accepting a reused WebP. An
+   Agent06 language PASS, PM/operator visual report, or partial STOP report is
+   never a substitute.
+5. Export/verify final WebP files only into the locked output path with the
+   guard-approved filenames and checksums, or reuse matching locked files;
+   place the linted Brief there.
+6. Record final paths/checksums/status, Bangkok finalization date, token/cost facts, and any `pm_budget_exception`; set `FINALIZING`.
+7. Move the recorded source package with `scripts/wcb_move_completed_prompts.py` and record its result.
+8. Run `scripts/wcb_job_timing.py --record-job-facts` with the exact job start/end window,
    canonical audit events, job card, and config. Record its JSON path/status,
    user elapsed seconds, per-station critical-path elapsed, repair cycles,
    system-error facts, and bottleneck in the job card. Soft timing warnings
    never change QC routing.
-8. Run `scripts/wcb_session_turn_map.py` with the same exact timestamps
+9. Run `scripts/wcb_session_turn_map.py` with the same exact timestamps
    and session map, retain its auditable JSON, then feed its explicit
    turn/bucket maps plus the timing JSON to
    `scripts/wcb_session_token_ledger.py`. Deduplicate copied
@@ -72,14 +78,14 @@ After complete `QC_PASS_READY_FOR_WEBP_EXPORT`:
    imagegen cost only when actual billing data exists, and keep summed station
    active time separate from user elapsed time. Token diagnosis never changes
    QC or completion routing.
-9. Roll up every explicit token-summary JSON sharing `run_group_id` with
+10. Roll up every explicit token-summary JSON sharing `run_group_id` with
    `scripts/wcb_run_group_token_rollup.py`; record PASS plus the Markdown and
    JSON rollup paths, known total group cost, elapsed/repair/system-error
    metrics in the job card.
-10. For a test job, set `TEST_DELIVERED_PENDING_USER_REVIEW`, release stations,
+11. For a test job, set `TEST_DELIVERED_PENDING_USER_REVIEW`, release stations,
     and retain audit evidence. Continue cleanup/finalization only after the job
     card records `user_test_acceptance: true`.
-11. Clean exact non-PM working paths with
+12. Clean exact non-PM working paths with
     `scripts/wcb_safe_cleanup.py --job-card ...`, record the cleanup result,
     then set `FINAL_DONE` so the canonical Thai report is created. Only after
     that report is verified may terminal cleanup remove the PM working record.
@@ -87,5 +93,8 @@ After complete `QC_PASS_READY_FOR_WEBP_EXPORT`:
 ## Boundaries
 
 - Never create, edit, place, regenerate, inspect, or QC-approve images.
+- For partial STOP delivery, treat the latest Agent06/Agent02 `done` set only as
+  candidates. Route them to Agent04 and export only the checksum-bound subset
+  in its canonical partial PASS. PM never writes substitute visual-QC reports.
 - Never use sub-agents, substitute stations, polling, broad deletion, or thread history as job state.
 - QC readiness, export PASS, or an intermediate station PASS is not job completion.

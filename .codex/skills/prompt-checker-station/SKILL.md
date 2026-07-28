@@ -33,7 +33,7 @@ Do not alter root `input/`, read another broker/job, or use a flat station path 
     - If a script/config rejects the correct Family, treat it as a script/config mismatch and stop for repair; do not silently downgrade a news cover to `Family B`.
 11. For `news`/`cover` prompts, minimally enrich weak but valid prompts when it improves cover quality without changing the story: strengthen light direction, color atmosphere, foreground/background depth, lived-in scene details, and mood-specific props. These additions must remain secondary to the news hero, must not add claims/numbers/readable text, and must not change the approved metaphor, subject, layout, or visible text. Prefer concrete, scene-native details such as desk texture, keyboard, mouse, coffee steam, blurred notes, cables, pens, dust motes, rim light, shadow depth, reflections, and negative space when they fit the prompt.
 12. When a review/article-image Prompt uses any asset/logo/screenshot/reference image, append the exact `asset_fidelity_policy.imagegen_exact_source_instruction` from config if it is absent. Do not paraphrase it. Record every required file in `asset_paths_by_prompt`; ImageGen must receive those exact files.
-13. Safe zone: if the prompt contains a logo/brand safe zone, patch only to prevent a white box or separate frame unless explicitly requested; the safe zone must continue the image background, color, or texture.
+13. Safe zone: for every review/article-image Prompt, put the exact configured `logo_safe_zone_policy.exact_generation_instruction` inside the actual generation Prompt and repeat the concrete prohibition in its `[DO NOT]` section when that section exists. Do not leave the rule only in a manifest, contract, note, or lane packet. The Safe Zone must be visually indistinguishable from the continuing background/color/texture; any visible dashed, dotted, or solid outline, corner mark, box, frame, panel, badge, mask, glow, shadow, highlight, placeholder, guide, label, or boundary is forbidden.
 14. For review/article-image jobs, make each `### Image N` block end with its own `Cover_ALT:` in English and `Cover_Caption:` in `resolved_on_image_language`. Both must describe only that image. Do not create a package-wide summary pair.
 15. For review/article-image jobs, resolve the final WebP filename for each PASS Prompt from the original Brief/source package. Record it separately from the intermediate PNG filename. If the Brief/source does not provide a final `.webp` filename for a Prompt, block instead of using `Prompt1.webp`, `Prompt2.webp`, or another Prompt-number fallback.
 
@@ -64,7 +64,8 @@ every PASS Prompt:
 Then run `scripts/wcb_build_review_contract.py`. The script owns owner-lane
 assignment and writes `review-generation-contract.json`; do not write or patch
 that contract by hand. A missing file, ambiguous asset, checksum failure, or
-contract failure blocks handoff. News/cover jobs do not use this review
+missing exact Safe Zone instruction in either the Prompt or manifest is a
+contract failure and blocks handoff. News/cover jobs do not use this review
 contract and keep their existing packet. Run `scripts/wcb_brief_lint.py` on the
 staged Brief before the contract builder; any lint failure blocks handoff.
 

@@ -232,6 +232,14 @@ def main() -> int:
     ).strip()
     if not fidelity_instruction:
         raise SystemExit("config missing asset_fidelity_policy.imagegen_exact_source_instruction")
+    safe_zone_instruction = str(
+        config.get("logo_safe_zone_policy", {}).get("exact_generation_instruction")
+        or ""
+    ).strip()
+    if not safe_zone_instruction:
+        raise SystemExit(
+            "config missing logo_safe_zone_policy.exact_generation_instruction"
+        )
 
     lanes = config.get("review_efficiency", {}).get("registered_lanes", [])
     if not isinstance(lanes, list) or not all(isinstance(item, str) for item in lanes):
@@ -300,6 +308,20 @@ def main() -> int:
             workspace,
             f"{prompt}.prompt_path",
         )
+        prompt_text = prompt_path.read_text(encoding="utf-8-sig")
+        safe_zone_record = maps["logo_safe_zone_by_prompt"][prompt]
+        if not isinstance(safe_zone_record, dict):
+            raise SystemExit(f"{prompt}: logo_safe_zone record must be an object")
+        if normalize_space(str(safe_zone_record.get("instruction") or "")) != normalize_space(
+            safe_zone_instruction
+        ):
+            raise SystemExit(
+                f"{prompt}: logo_safe_zone manifest must carry the exact configured instruction"
+            )
+        if normalize_space(safe_zone_instruction) not in normalize_space(prompt_text):
+            raise SystemExit(
+                f"{prompt}: prompt missing exact logo Safe Zone instruction"
+            )
         notes_path = resolve_file(
             maps["notes_paths_by_prompt"][prompt],
             workspace,
@@ -318,7 +340,6 @@ def main() -> int:
             seen_assets.add(asset_relative)
             asset_rows.append({"path": asset_relative, "sha256": sha256_file(asset)})
         if asset_rows:
-            prompt_text = prompt_path.read_text(encoding="utf-8-sig")
             if normalize_space(fidelity_instruction) not in normalize_space(prompt_text):
                 raise SystemExit(
                     f"{prompt}: prompt missing exact imagegen source-fidelity instruction"
@@ -363,7 +384,8 @@ def main() -> int:
                 "source_asset_action": source_asset_action,
                 "detected_secret_types": sorted(detected_secret_types),
             },
-            "logo_safe_zone": maps["logo_safe_zone_by_prompt"][prompt],
+            "logo_safe_zone": safe_zone_record,
+            "logo_safe_zone_exact_instruction": safe_zone_instruction,
             "locked_filename": locked,
             "final_webp_filename": final_webp_filename,
         }

@@ -1,11 +1,12 @@
 {
-  "schema_version": 7,
-  "workflow_version": "2026.07.27.8",
+  "schema_version": 8,
+  "workflow_version": "2026.07.27.9",
   "workflow_activation": {
-    "status": "PENDING_USER_STATION_ROTATION",
-    "rule_update": "OUTPUT_RUN_DATE_AND_PARTIAL_STOP_DELIVERY_2026_07_27",
+    "status": "ACTIVE",
+    "rule_update": "CRITICAL_LOGO_SAFE_ZONE_EXPORT_GATE_2026_07_27",
     "affected_stations": [
       "Agent00",
+      "Agent01",
       "Agent02",
       "Agent02A",
       "Agent02B",
@@ -15,44 +16,44 @@
     ],
     "auto_rotation_allowed": false,
     "activation_requires_user_command": true,
-    "new_job_dispatch_allowed": false,
-    "pending_action": "RULE_SYNC_HEALTHY_AFFECTED_STATIONS; USER_ROTATE_OVER_THRESHOLD_AFFECTED_STATIONS; THEN_USER_ACTIVATE",
-    "pending_rule_update": "OUTPUT_RUN_DATE_AND_PARTIAL_STOP_DELIVERY_2026_07_27",
+    "new_job_dispatch_allowed": true,
+    "pending_action": "NONE",
+    "pending_rule_update": null,
     "rule_synced_stations": [
       "Agent00",
-      "Agent02B"
-    ],
-    "rule_sync_progress": {
-      "status": "PENDING_RULE_SYNC_AFTER_USER_RULE_UPDATE",
-      "confirmed_at_bangkok": "2026-07-27T13:23:00+07:00",
-      "confirmation": "USER_RULE_RECORDED_OUTPUT_RUN_DATE_AND_PARTIAL_STOP_DELIVERY_2026_07_27"
-    },
-    "pending_user_rotation_stations": [
+      "Agent01",
       "Agent02",
       "Agent02A",
+      "Agent02B",
       "Agent02C",
-      "Agent04",
-      "Agent06"
+      "Agent06",
+      "Agent04"
     ],
+    "rule_sync_progress": {
+      "status": "COMPLETED_ACTIVE",
+      "confirmed_at_bangkok": "2026-07-27T14:06:14+07:00",
+      "confirmation": "STANDBY_MODEL_PREFLIGHT_AND_ACTIVATION_CONFIRMED_CRITICAL_LOGO_SAFE_ZONE_EXPORT_GATE_2026_07_27"
+    },
+    "pending_user_rotation_stations": [],
     "last_rotation": {
-      "completed_at_bangkok": "2026-07-25T11:10:36+07:00",
+      "completed_at_bangkok": "2026-07-27T14:06:14+07:00",
       "trigger": "EXPLICIT_USER_COMMAND",
-      "scope": "ALL_REGISTERED_PIPELINE_STATIONS",
-      "new_thread_count": 10,
-      "old_thread_archive_count": 14,
-      "rule_update_status": "APPLIED_ONCE_TO_NEW_THREADS",
+      "scope": "OVER_THRESHOLD_AFFECTED_STATIONS",
+      "new_thread_count": 6,
+      "old_thread_archive_count": 6,
+      "rule_update_status": "APPLIED_TO_NEW_AND_RULE_SYNCED_STATIONS",
       "model_preflight_status": "PASS",
       "expected_model": "gpt-5.5",
-      "created_thread_model": "gpt-5.6-sol",
+      "created_thread_model": "gpt-5.5",
       "registered_thread_model": "gpt-5.5",
       "next_action": "NONE"
     },
     "last_rule_sync": {
-      "completed_at_bangkok": "2026-07-27T09:26:44+07:00",
+      "completed_at_bangkok": "2026-07-27T14:04:49+07:00",
       "trigger": "EXPLICIT_USER_RULE_UPDATE",
       "affected_station_count": 8,
       "new_threads_created_then_archived": 0,
-      "existing_threads_rule_update_status": "RULE_SYNCED_REVIEW_RELIABILITY_BRIEF_AND_AI_SLOP_2026_07_27",
+      "existing_threads_rule_update_status": "STANDBY_CONFIRMED_CRITICAL_LOGO_SAFE_ZONE_EXPORT_GATE_2026_07_27",
       "model_preflight_status": "PASS",
       "next_action": "NONE"
     }
@@ -158,7 +159,7 @@
     "event_only_dispatch": true,
     "repeated_wait_or_snapshot_guard": true,
     "call_budget_is_warning_only": true,
-    "contract_schema_version": 3,
+    "contract_schema_version": 4,
     "contract_path": "jobs/Prompt checker/output/{job_id}/review-generation-contract.json",
     "controller_manifest_path": "jobs/Image Producer/Report/{job_id}/review-controller-manifest.json",
     "lane_packet_root": "jobs/Image Producer/input/{job_id}/lanes",
@@ -198,6 +199,41 @@
       "generated substitute"
     ],
     "qc_result": "CRITICAL_DEFECT_REGENERATE"
+  },
+  "logo_safe_zone_policy": {
+    "severity": "CRITICAL",
+    "applies_to": [
+      "review",
+      "article_image",
+      "logo_only"
+    ],
+    "exact_generation_instruction_required_in_prompt": true,
+    "exact_generation_instruction": "Keep the entire website-logo Safe Zone visually indistinguishable from the surrounding background. Do not draw any dashed, dotted, or solid outline; corner marks; box; frame; panel; badge; mask; glow; shadow; highlight; placeholder; guide; label; or other visible boundary in or around the Safe Zone.",
+    "background_must_continue_seamlessly": true,
+    "forbidden_visible_artifacts": [
+      "dashed_outline",
+      "dotted_outline",
+      "solid_outline",
+      "corner_marks",
+      "box",
+      "frame",
+      "panel",
+      "badge",
+      "mask",
+      "glow",
+      "shadow",
+      "highlight",
+      "placeholder",
+      "guide",
+      "label",
+      "other_visible_boundary"
+    ],
+    "metric_warning_is_not_clearance": true,
+    "metric_no_warning_is_not_clearance": true,
+    "visual_authority": "Agent04",
+    "required_visual_status": "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER",
+    "checksum_bound": true,
+    "failure_result": "CRITICAL_DEFECT_REGENERATE"
   },
   "pii_policy": {
     "review_supplied_evidence_status": "WATCH_ONLY",
@@ -307,17 +343,17 @@
       "expected_model": "gpt-5.5"
     },
     "Agent01": {
-      "thread_id": "019f9776-1716-7d11-8d99-0be78f3a94da",
+      "thread_id": "019fa262-2755-70f2-a6a4-59b43f45cde3",
       "agent_config": ".codex/agents/01-prompt-checker.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02": {
-      "thread_id": "019f9776-19ce-7252-9ea9-714da9d542a1",
+      "thread_id": "019fa262-4d4c-7da1-b079-19dc9427538d",
       "agent_config": ".codex/agents/02-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02A": {
-      "thread_id": "019f9776-1b06-7570-8c6b-27b5ce784608",
+      "thread_id": "019fa262-6cb2-7591-bf06-ef38b9642fab",
       "agent_config": ".codex/agents/02a-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
@@ -327,12 +363,12 @@
       "expected_model": "gpt-5.5"
     },
     "Agent02C": {
-      "thread_id": "019f9776-1da0-72e0-98dd-888d7cf6a33f",
+      "thread_id": "019fa262-8d14-7241-93fc-7b7e84968720",
       "agent_config": ".codex/agents/02c-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent04": {
-      "thread_id": "019f9776-1ef0-72a0-9f7d-91ed43310819",
+      "thread_id": "019fa262-ae18-74f0-92c2-6effa46a64f3",
       "agent_config": ".codex/agents/04-image-qc.toml",
       "expected_model": "gpt-5.5"
     },
@@ -342,7 +378,7 @@
       "expected_model": "gpt-5.5"
     },
     "Agent06": {
-      "thread_id": "019f9776-217e-7d01-b51f-0caa0f34c763",
+      "thread_id": "019fa262-d03d-7593-802a-ec72d1ff9753",
       "agent_config": ".codex/agents/06-language-qc.toml",
       "expected_model": "gpt-5.5"
     },
@@ -530,6 +566,24 @@
     "duplicate_scan_glob": "output/{yyyymmdd}/*/{job_id}/*.webp",
     "duplicate_status": "DUPLICATE_FINAL_OUTPUT_BLOCKED",
     "existing_locked_match_action": "REUSE_WITHOUT_EXPORT",
+    "pre_export_guard_required": true,
+    "pre_export_guard_script": "scripts/wcb_webp_export_guard.py",
+    "pre_export_guard_schema_version": 1,
+    "pre_export_guard_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/webp-export-guard.json",
+    "agent04_export_gate": {
+      "required_station": "Agent04",
+      "canonical_result_required": true,
+      "allowed_result_statuses": [
+        "QC_PASS_READY_FOR_WEBP_EXPORT",
+        "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT"
+      ],
+      "required_next_station": "MCP_WEBP_EXPORT",
+      "approved_png_dir": "jobs/QC/output/{job_id}",
+      "checksum_match_required": true,
+      "required_safe_zone_visual_status": "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER",
+      "pm_or_operator_qc_substitute_allowed": false,
+      "applies_to_partial_stop_delivery": true
+    },
     "final_brief_cover_fields_required": true,
     "final_brief_per_image_cover_fields_required": true,
     "final_brief_cover_fields_status": "FINAL_BRIEF_COVER_FIELDS_BLOCKED",
@@ -545,7 +599,12 @@
   "partial_stop_delivery": {
     "enabled": true,
     "trigger": "review_or_article_image_stop_after_failed_repair_round_2",
-    "export_scope": "latest_canonical_done_prompts_only",
+    "candidate_scope": "latest_canonical_done_prompts_only",
+    "export_scope": "candidate prompts with checksum-bound Agent04 partial PASS only",
+    "agent04_partial_qc_required": true,
+    "agent04_partial_result_status": "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+    "pm_visual_qc_allowed": false,
+    "language_pass_alone_is_export_ready": false,
     "copy_stop_brief_to_output": true,
     "copy_brief_to_output": true,
     "webp_export_status": "PARTIAL_STOP_DELIVERY",
