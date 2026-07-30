@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wcb_repair_subset import load_active_subset
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
@@ -53,6 +55,23 @@ def canonical_json_sha(value: Any) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def normalize_packet_scope(packet: dict[str, Any]) -> dict[str, Any]:
+    if not packet.get("prompt") or not isinstance(packet.get("item"), dict):
+        return packet
+    expected_sha = packet.get("packet_sha256")
+    identity = {
+        key: value for key, value in packet.items() if key != "packet_sha256"
+    }
+    if expected_sha != canonical_json_sha(identity):
+        raise SystemExit("per-Prompt review QC packet checksum mismatch")
+    prompt = normalize_prompt(str(packet["prompt"]))
+    return {
+        **packet,
+        "required_set": [prompt],
+        "items": {prompt: packet["item"]},
+    }
 
 
 def normalize_prompt(value: str) -> str:
@@ -98,9 +117,44 @@ def validate_inputs(
         raise SystemExit("job/packet RULE_VERSION_MISMATCH")
     if not isinstance(required, list) or not required:
         raise SystemExit("job required_set missing")
-    if packet.get("required_set") != required:
+    packet_required = packet.get("required_set")
+    if (
+        not isinstance(packet_required, list)
+        or not packet_required
+        or not set(packet_required).issubset(set(required))
+    ):
         raise SystemExit("job/packet required_set mismatch")
-    return job_id, workflow_version, [str(prompt) for prompt in required]
+    return (
+        job_id,
+        workflow_version,
+        [str(prompt) for prompt in packet_required],
+    )
+
+
+def validate_repair_scope(
+    card: dict[str, Any],
+    packet: dict[str, Any],
+    workspace: Path,
+) -> None:
+    subset = load_active_subset(card, workspace)
+    packet_subset_sha = packet.get("repair_subset_sha256")
+    if subset is None:
+        if packet_subset_sha:
+            raise SystemExit("packet carries inactive repair subset checksum")
+        return
+    if packet_subset_sha != subset["subset_sha256"]:
+        raise SystemExit("Agent06 packet repair subset checksum mismatch")
+    packet_prompts = set(packet.get("required_set", []))
+    if not packet_prompts.issubset(set(subset["prompts"])):
+        raise SystemExit("Agent06 packet Prompt is outside active repair subset")
+    for prompt in packet_prompts:
+        packet_round = (
+            packet.get("repair_round")
+            if packet.get("prompt") == prompt
+            else packet.get("repair_round_by_prompt", {}).get(prompt)
+        )
+        if packet_round != subset["items"][prompt]["repair_round"]:
+            raise SystemExit(f"{prompt}: Agent06 packet repair round mismatch")
 
 
 def checkpoint_path(
@@ -161,6 +215,12 @@ def validate_fact(
     dimensions = row.get("dimensions")
     if dimensions is not None and dimensions != packet_item.get("dimensions"):
         raise SystemExit(f"{prompt}: fact dimensions mismatch")
+    repair_subset_sha = packet.get("repair_subset_sha256")
+    if (
+        repair_subset_sha
+        and row.get("repair_subset_sha256") != repair_subset_sha
+    ):
+        raise SystemExit(f"{prompt}: fact repair subset checksum mismatch")
     return decision
 
 
@@ -235,8 +295,9 @@ def command_record(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     config = load_json(Path(args.config).resolve())
     card = load_json(Path(args.job_card).resolve())
-    packet = load_json(Path(args.packet).resolve())
+    packet = normalize_packet_scope(load_json(Path(args.packet).resolve()))
     job_id, workflow_version, required = validate_inputs(card, packet, config)
+    validate_repair_scope(card, packet, workspace)
     prompt = normalize_prompt(args.prompt)
     if prompt not in required:
         raise SystemExit(f"{prompt}: outside job required_set")
@@ -288,8 +349,9 @@ def command_status(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     config = load_json(Path(args.config).resolve())
     card = load_json(Path(args.job_card).resolve())
-    packet = load_json(Path(args.packet).resolve())
+    packet = normalize_packet_scope(load_json(Path(args.packet).resolve()))
     job_id, workflow_version, required = validate_inputs(card, packet, config)
+    validate_repair_scope(card, packet, workspace)
     expected = parse_expected(args.expected, required)
     path = checkpoint_path(workspace, job_id, config)
     checkpoint = load_or_create_checkpoint(path, job_id, workflow_version)
@@ -308,8 +370,9 @@ def command_finalize(args: argparse.Namespace) -> int:
     workspace = Path(args.workspace).resolve()
     config = load_json(Path(args.config).resolve())
     card = load_json(Path(args.job_card).resolve())
-    packet = load_json(Path(args.packet).resolve())
+    packet = normalize_packet_scope(load_json(Path(args.packet).resolve()))
     job_id, workflow_version, required = validate_inputs(card, packet, config)
+    validate_repair_scope(card, packet, workspace)
     expected = parse_expected(args.expected, required)
     path = checkpoint_path(workspace, job_id, config)
     checkpoint = load_or_create_checkpoint(path, job_id, workflow_version)
@@ -365,6 +428,7 @@ def command_finalize(args: argparse.Namespace) -> int:
         "status": "LANGUAGE_PASS",
         "job_id": job_id,
         "workflow_version": workflow_version,
+        "repair_subset_sha256": packet.get("repair_subset_sha256"),
         "checked_at": now_iso(),
         "checkpoint_path": str(path),
         "checkpoint_recovery_mode": "CHECKSUM_DEPENDENCY_GATED",

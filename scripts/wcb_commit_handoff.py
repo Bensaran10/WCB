@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from wcb_station_queue import reserve_next
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
@@ -16,6 +18,13 @@ DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
 
 def run(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, text=True, capture_output=True, check=False)
+
+
+def load_object(path: Path) -> dict:
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"JSON object required: {path}")
+    return value
 
 
 def main() -> int:
@@ -90,16 +99,180 @@ def main() -> int:
         sys.stderr.write(f"invalid job-state response: {exc}\n{advanced.stdout}")
         return 2
 
+    workspace = Path(args.workspace).resolve()
+    config = load_object(Path(args.config).resolve())
+    job_card_path = Path(args.job_card)
+    if not job_card_path.is_absolute():
+        job_card_path = workspace / job_card_path
+    committed_result_path = str(
+        advanced_payload.get("committed_result_path") or result_path
+    )
+    result_file = Path(committed_result_path)
+    if not result_file.is_absolute():
+        result_file = workspace / result_file
+    next_station = created_payload.get("next_station")
+    automatic_export = None
+    automatic_export_failed = False
+    if (
+        next_station == "MCP_WEBP_EXPORT"
+        and args.station == "Agent04"
+        and created_payload.get("status")
+        in {
+            "QC_PASS_READY_FOR_WEBP_EXPORT",
+            "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+        }
+    ):
+        exported = run([
+            sys.executable,
+            str(ROOT / "scripts/wcb_prompt_export_dispatch.py"),
+            "--job-card", str(job_card_path.resolve()),
+            "--agent04-result", str(result_file.resolve()),
+            "--workspace", str(workspace),
+            "--config", str(Path(args.config).resolve()),
+        ])
+        if exported.returncode != 0:
+            automatic_export_failed = True
+            automatic_export = {
+                "status": "AUTOMATIC_EXPORT_BLOCKED",
+                "error": (exported.stderr or exported.stdout).strip(),
+                "retry_owner": "AUTOMATIC_PROMPT_EXPORT_SCRIPT",
+                "agent04_result_snapshot": str(result_file.resolve()),
+            }
+        else:
+            try:
+                automatic_export = json.loads(exported.stdout)
+            except json.JSONDecodeError as exc:
+                automatic_export_failed = True
+                automatic_export = {
+                    "status": "AUTOMATIC_EXPORT_BLOCKED",
+                    "error": (
+                        f"invalid automatic export response: {exc}; "
+                        f"{exported.stdout}"
+                    ),
+                    "retry_owner": "AUTOMATIC_PROMPT_EXPORT_SCRIPT",
+                    "agent04_result_snapshot": str(result_file.resolve()),
+                }
+
+    registry = config.get("registered_station_tasks", {})
+    station_spec = registry.get(next_station, {})
+    sendable_dispatches: list[dict] = []
+    queue_events: list[dict] = []
+    if automatic_export is not None:
+        dispatch = {
+            "mode": (
+                "AUTOMATIC_SCRIPT_BLOCKED"
+                if automatic_export_failed
+                else "AUTOMATIC_SCRIPT"
+            ),
+            "station": "MCP_WEBP_EXPORT",
+            "thread_id": None,
+            "job_id": created_payload.get("job_id"),
+            "job_card": str(job_card_path.resolve()),
+            "result_path": str(result_file.resolve()),
+            "message": None,
+            "automatic_export": automatic_export,
+        }
+    elif (
+        next_station
+        and isinstance(station_spec, dict)
+        and station_spec.get("thread_id")
+    ):
+        reservation = reserve_next(
+            workspace=workspace,
+            config=config,
+            station=str(next_station),
+        )
+        queue_events.append(reservation)
+        selected = reservation.get("dispatch")
+        if isinstance(selected, dict):
+            sendable_dispatches.append(selected)
+        if (
+            isinstance(selected, dict)
+            and selected.get("job_id") == created_payload.get("job_id")
+        ):
+            dispatch = selected
+        else:
+            dispatch = {
+                "mode": "QUEUED_REGISTERED_STATION",
+                "queue_status": reservation["status"],
+                "station": next_station,
+                "thread_id": None,
+                "job_id": created_payload.get("job_id"),
+                "job_card": str(job_card_path.resolve()),
+                "result_path": str(result_file.resolve()),
+                "message": None,
+            }
+    elif next_station:
+        dispatch = {
+            "mode": "DETERMINISTIC_NODE",
+            "station": next_station,
+            "thread_id": None,
+            "job_id": created_payload.get("job_id"),
+            "job_card": str(job_card_path.resolve()),
+            "result_path": str(result_file.resolve()),
+            "message": {
+                "job_id": created_payload.get("job_id"),
+                "job_card": str(job_card_path.resolve()),
+                "result_path": str(result_file.resolve()),
+            },
+        }
+        sendable_dispatches.append(dispatch)
+    else:
+        dispatch = {
+            "mode": "NONE",
+            "station": None,
+            "thread_id": None,
+            "job_id": created_payload.get("job_id"),
+            "job_card": str(job_card_path.resolve()),
+            "result_path": str(result_file.resolve()),
+            "message": None,
+        }
+
+    released_spec = registry.get(args.station, {})
+    if (
+        isinstance(released_spec, dict)
+        and released_spec.get("thread_id")
+        and args.station != next_station
+    ):
+        released = reserve_next(
+            workspace=workspace,
+            config=config,
+            station=args.station,
+        )
+        queue_events.append(released)
+        released_dispatch = released.get("dispatch")
+        if (
+            isinstance(released_dispatch, dict)
+            and all(
+                row.get("wake_id") != released_dispatch.get("wake_id")
+                for row in sendable_dispatches
+            )
+        ):
+            sendable_dispatches.append(released_dispatch)
     print(json.dumps({
         "status": advanced_payload.get("status"),
         "result_status": created_payload.get("status"),
         "job_id": created_payload.get("job_id"),
         "station": args.station,
-        "result_path": result_path,
-        "next_station": created_payload.get("next_station"),
+        "result_path": committed_result_path,
+        "next_station": next_station,
         "next_action": advanced_payload.get("next_action"),
+        "dispatch": dispatch,
+        "dispatches": sendable_dispatches,
+        "queue_events": queue_events,
+        "automatic_export": automatic_export,
+        "coordination_owner": "DETERMINISTIC_DISPATCH_ENVELOPE",
+        "agent00_routine_read_required": False,
     }, ensure_ascii=False, separators=(",", ":")))
-    return 1 if created.returncode == 1 or advanced.returncode == 1 else 0
+    return (
+        1
+        if (
+            created.returncode == 1
+            or advanced.returncode == 1
+            or automatic_export_failed
+        )
+        else 0
+    )
 
 
 if __name__ == "__main__":

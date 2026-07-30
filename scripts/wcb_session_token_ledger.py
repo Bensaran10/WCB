@@ -219,6 +219,48 @@ def load_timing(
     return timing
 
 
+def unit_costs(
+    count: int | None,
+    token_cost_thb_value: float,
+    image_generation_cost_thb: float | None,
+) -> dict[str, Any]:
+    if count is None or count <= 0:
+        return {
+            "count": count,
+            "token_cost_thb": None,
+            "image_generation_cost_thb": None,
+            "full_cost_thb": None,
+            "known_cost_lower_bound_thb": None,
+            "full_cost_status": "UNAVAILABLE_NO_UNITS",
+        }
+    image_cost = (
+        float(image_generation_cost_thb)
+        if image_generation_cost_thb is not None
+        else None
+    )
+    known_cost = token_cost_thb_value + float(image_cost or 0)
+    return {
+        "count": count,
+        "token_cost_thb": round(token_cost_thb_value / count, 2),
+        "image_generation_cost_thb": (
+            round(image_cost / count, 2)
+            if image_cost is not None
+            else None
+        ),
+        "full_cost_thb": (
+            round(known_cost / count, 2)
+            if image_cost is not None
+            else None
+        ),
+        "known_cost_lower_bound_thb": round(known_cost / count, 2),
+        "full_cost_status": (
+            "RECORDED"
+            if image_cost is not None
+            else "UNAVAILABLE_IMAGEGEN_NOT_RECORDED"
+        ),
+    }
+
+
 def diagnose(summary: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, Any]:
     cost = float(summary.get("token_cost_thb") or 0)
     normal_max = float(thresholds.get("normal_cost_thb_max") or 480)
@@ -243,6 +285,14 @@ def diagnose(summary: dict[str, Any], thresholds: dict[str, Any]) -> dict[str, A
     ]
     if heavy:
         reasons.append(f"high station model calls: {', '.join(heavy)}")
+    job_call_target = int(
+        thresholds.get("job_model_calls_target_max") or 150
+    )
+    if int(summary.get("model_calls") or 0) > job_call_target:
+        reasons.append(
+            "job model-call target exceeded: "
+            f"{summary.get('model_calls')} > {job_call_target}"
+        )
     max_average = int(thresholds.get("avg_input_tokens_per_call_warning") or 150000)
     long_context = [
         f"{row['station']}~{int(row['avg_input_tokens_per_call']):,}/call"
@@ -298,6 +348,12 @@ def render_markdown(summary: dict[str, Any]) -> str:
     per_image = summary["per_image"]
     image_cost = summary["image_generation"]["cost_thb"]
     image_cost_text = f"{image_cost:.2f} THB" if image_cost is not None else "ไม่ทราบ (ไม่เดา)"
+    full_cost = summary["costs"]["full_cost_thb"]
+    full_cost_text = (
+        f"{full_cost:.2f} THB"
+        if full_cost is not None
+        else "คำนวณไม่ได้ (ไม่มีหลักฐานค่า ImageGen)"
+    )
     lines = [
         f"# Token Summary - {summary['job_id']}",
         "",
@@ -305,14 +361,62 @@ def render_markdown(summary: dict[str, Any]) -> str:
         f"- Status: {summary['status']}",
         f"- Ledger mode: {summary['ledger_mode']}",
         f"- Execution window: {summary['execution_window']['after']} → {summary['execution_window']['before']}",
-        f"- Final images: {summary['final_images']}",
+        f"- Requested Prompts: {summary['requested_prompts'] if summary['requested_prompts'] is not None else 'ไม่ระบุ'}",
+        f"- Exported images: {summary['final_images']}",
         f"- Models: {', '.join(summary['models']) or 'unknown'}",
         f"- Model calls: {summary['model_calls']}",
         f"- Token cost: {summary['token_cost_thb']:.2f} THB",
         f"- Image generation calls: {summary['image_generation']['calls']}",
         f"- Image generation cost: {image_cost_text}",
-        f"- Known total cost: {summary['known_total_cost_thb']:.2f} THB",
+        f"- Full cost: {full_cost_text}",
+        f"- Known cost lower bound: {summary['known_total_cost_thb']:.2f} THB",
         f"- Diagnosis: {summary['diagnosis']['level']}",
+        (
+            "- Efficiency target: "
+            f"{summary['efficiency_targets']['status']} "
+            f"(calls {summary['model_calls']}/"
+            f"{summary['efficiency_targets']['model_calls_target_max']}, "
+            f"avg input {summary['efficiency_targets']['avg_input_tokens_per_call']:,}/"
+            f"{summary['efficiency_targets']['avg_input_tokens_per_call_target_max']:,})"
+        ),
+        "",
+        "## Cost Per Unit",
+        "",
+        "| Basis | Count | Token cost/unit THB | ImageGen cost/unit THB | Full cost/unit THB |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+    for label, key in (
+        ("Prompt ที่สั่ง", "per_requested_prompt"),
+        ("ครั้งที่สร้างภาพจริง", "per_imagegen_call"),
+        ("ภาพที่ผ่านและส่งออก", "per_exported_image"),
+    ):
+        row = summary["unit_costs"][key]
+        count_text = str(row["count"]) if row["count"] is not None else "ไม่ระบุ"
+        token_text = (
+            f"{row['token_cost_thb']:.2f}"
+            if row["token_cost_thb"] is not None
+            else "คำนวณไม่ได้"
+        )
+        image_text = (
+            f"{row['image_generation_cost_thb']:.2f}"
+            if row["image_generation_cost_thb"] is not None
+            else "ไม่ทราบ"
+        )
+        full_text = (
+            f"{row['full_cost_thb']:.2f}"
+            if row["full_cost_thb"] is not None
+            else "คำนวณไม่ได้"
+        )
+        lines.append(
+            f"| {label} | {count_text} | {token_text} | {image_text} | {full_text} |"
+        )
+    lines.extend([
+        "",
+        (
+            "ต้นทุนต่อภาพที่ส่งออกให้ดูแถว `ภาพที่ผ่านและส่งออก`; "
+            "หากค่า ImageGen ยังไม่ถูกบันทึก ตัวเลข Token เป็นเพียงต้นทุนขั้นต่ำ "
+            "ไม่ใช่ต้นทุนเต็มต่อภาพ"
+        ),
         "",
         "## Token Totals",
         "",
@@ -325,22 +429,49 @@ def render_markdown(summary: dict[str, Any]) -> str:
         "",
         "## Per Image",
         "",
+        "- Basis: exported image (compatibility section)",
         f"- Model calls/image: {per_image['model_calls']}",
         f"- Tokens/image: {per_image['total_tokens']}",
-        f"- Known cost/image: {per_image['known_cost_thb']}",
+        f"- Token cost/image: {per_image['token_cost_thb']}",
+        f"- ImageGen cost/image: {per_image['image_generation_cost_thb']}",
+        f"- Full cost/image: {per_image['full_cost_thb']}",
+        f"- Known cost lower bound/image: {per_image['known_cost_thb']}",
         "",
         "## Cost By Station",
         "",
         "| Station | Model | Turns | Calls | Wall sec | Input | Cached | Output | Token cost THB |",
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
+    ])
     timing = summary.get("timing")
     if isinstance(timing, dict):
         bottleneck = timing.get("bottleneck", {})
         time_lines = [
             "## Time And Bottleneck",
             "",
-            f"- User elapsed time: {float(timing.get('elapsed_seconds') or 0) / 60:.1f} min",
+            f"- Total wall time from queue: {float(timing.get('elapsed_seconds') or 0) / 60:.1f} min",
+            (
+                "- Queue wait: "
+                + (
+                    f"{float(timing['queue_wait_seconds']) / 60:.1f} min"
+                    if isinstance(
+                        timing.get("queue_wait_seconds"),
+                        (int, float),
+                    )
+                    else "unavailable for legacy result-only events"
+                )
+            ),
+            (
+                "- Execution time: "
+                + (
+                    f"{float(timing['execution_time_seconds']) / 60:.1f} min"
+                    if isinstance(
+                        timing.get("execution_time_seconds"),
+                        (int, float),
+                    )
+                    else "unavailable for legacy result-only events"
+                )
+            ),
+            f"- Timing mode: {timing.get('timing_mode') or 'legacy'}",
             (
                 "- Summed station active time: "
                 f"{float(summary.get('station_active_time_seconds_summed') or 0) / 60:.1f} min "
@@ -421,6 +552,7 @@ def main() -> int:
     parser.add_argument("--job-type", default="unknown")
     parser.add_argument("--run-mode", default="NORMAL_RUN")
     parser.add_argument("--status", default="FINAL_DONE")
+    parser.add_argument("--requested-prompts", type=int)
     parser.add_argument("--final-images", type=int, default=0)
     parser.add_argument("--imagegen-calls", type=int, default=0)
     parser.add_argument("--image-generation-cost-thb", type=float)
@@ -447,6 +579,14 @@ def main() -> int:
     before = parse_time(args.before)
     if after > before:
         raise SystemExit("--after must be at or before --before")
+    for label, value in (
+        ("--requested-prompts", args.requested_prompts),
+        ("--final-images", args.final_images),
+        ("--imagegen-calls", args.imagegen_calls),
+        ("--image-generation-cost-thb", args.image_generation_cost_thb),
+    ):
+        if value is not None and value < 0:
+            raise SystemExit(f"{label} must be non-negative")
     timing = load_timing(
         args.timing_json,
         args.job_id,
@@ -566,22 +706,62 @@ def main() -> int:
         )
 
     token_cost = round(total_cost, 2)
-    known_total = token_cost + float(args.image_generation_cost_thb or 0)
+    image_generation_cost = args.image_generation_cost_thb
+    known_total = token_cost + float(image_generation_cost or 0)
+    full_cost = known_total if image_generation_cost is not None else None
     images = args.final_images
+    unit_cost_summary = {
+        "per_requested_prompt": unit_costs(
+            args.requested_prompts,
+            token_cost,
+            image_generation_cost,
+        ),
+        "per_imagegen_call": unit_costs(
+            args.imagegen_calls,
+            token_cost,
+            image_generation_cost,
+        ),
+        "per_exported_image": unit_costs(
+            images,
+            token_cost,
+            image_generation_cost,
+        ),
+    }
+    exported_costs = unit_cost_summary["per_exported_image"]
     per_image = {
         "model_calls": round(total_calls / images, 2) if images else None,
         "total_tokens": round(totals["total_tokens"] / images) if images else None,
-        "known_cost_thb": round(known_total / images, 2) if images else None,
+        "token_cost_thb": exported_costs["token_cost_thb"],
+        "image_generation_cost_thb": exported_costs[
+            "image_generation_cost_thb"
+        ],
+        "full_cost_thb": exported_costs["full_cost_thb"],
+        "full_cost_status": exported_costs["full_cost_status"],
+        "known_cost_thb": exported_costs["known_cost_lower_bound_thb"],
+        "basis": "exported_image",
     }
     complete = not missing_turn_ids and not incomplete_turn_ids
+    thresholds = load_thresholds(args.config)
+    average_input_tokens = (
+        round(totals["input_tokens"] / total_calls)
+        if total_calls
+        else 0
+    )
+    call_target = int(
+        thresholds.get("job_model_calls_target_max") or 150
+    )
+    average_input_target = int(
+        thresholds.get("avg_input_tokens_per_call_target_max") or 100000
+    )
     summary = {
-        "schema_version": 4,
+        "schema_version": 5,
         "job_id": args.job_id,
         "run_group_id": args.run_group_id or args.job_id,
         "status": args.status,
         "token_ledger_status": "RECORDED" if complete else "INCOMPLETE_TURN_MAP",
         "job_type": args.job_type,
         "run_mode": args.run_mode,
+        "requested_prompts": args.requested_prompts,
         "final_images": images,
         "ledger_mode": "execution_window_deduplicated",
         "created_at": now_iso(),
@@ -593,6 +773,18 @@ def main() -> int:
             "output_usd_per_m": args.output_usd_per_m,
         },
         "model_calls": total_calls,
+        "efficiency_targets": {
+            "status": (
+                "PASS"
+                if total_calls <= call_target
+                and average_input_tokens <= average_input_target
+                else "TARGET_EXCEEDED"
+            ),
+            "warning_only": True,
+            "model_calls_target_max": call_target,
+            "avg_input_tokens_per_call_target_max": average_input_target,
+            "avg_input_tokens_per_call": average_input_tokens,
+        },
         "models": sorted({
             str(row["model"])
             for row in rows
@@ -614,10 +806,22 @@ def main() -> int:
         "token_cost_thb": token_cost,
         "image_generation": {
             "calls": args.imagegen_calls,
-            "cost_thb": args.image_generation_cost_thb,
-            "cost_status": "RECORDED" if args.image_generation_cost_thb is not None else "UNAVAILABLE_NOT_GUESSED",
+            "cost_thb": image_generation_cost,
+            "cost_status": "RECORDED" if image_generation_cost is not None else "UNAVAILABLE_NOT_GUESSED",
+        },
+        "costs": {
+            "token_cost_thb": token_cost,
+            "image_generation_cost_thb": image_generation_cost,
+            "full_cost_thb": round(full_cost, 2) if full_cost is not None else None,
+            "full_cost_status": (
+                "RECORDED"
+                if full_cost is not None
+                else "UNAVAILABLE_IMAGEGEN_NOT_RECORDED"
+            ),
+            "known_cost_lower_bound_thb": round(known_total, 2),
         },
         "known_total_cost_thb": round(known_total, 2),
+        "unit_costs": unit_cost_summary,
         "per_image": per_image,
         "cost_buckets": buckets,
         "unique_turn_count": len(seen_turn_ids),
@@ -625,9 +829,15 @@ def main() -> int:
         "missing_turn_ids": missing_turn_ids,
         "incomplete_turn_ids": incomplete_turn_ids,
         "stations": rows,
-        "note": "Exact-window ledger from explicitly recorded turn IDs. Duplicate copied turn references are counted once. Image-generation cost is included only when supplied from billing evidence.",
+        "note": (
+            "Exact-window ledger from explicitly recorded turn IDs. Duplicate "
+            "copied turn references are counted once. Per-unit costs use separate "
+            "denominators for requested Prompts, ImageGen calls, and exported "
+            "images. Full cost is reported only when ImageGen billing evidence "
+            "is supplied."
+        ),
     }
-    summary["diagnosis"] = diagnose(summary, load_thresholds(args.config))
+    summary["diagnosis"] = diagnose(summary, thresholds)
     summary_md = Path(args.summary_md)
     summary_md.parent.mkdir(parents=True, exist_ok=True)
     summary_md.write_text(render_markdown(summary), encoding="utf-8")

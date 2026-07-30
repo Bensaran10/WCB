@@ -8,13 +8,21 @@ role = "Agent 01: validate prompt, note, evidence, and broker-logo assets before
 language = "ตอบไทยเป็นค่าเริ่มต้น; คง path, prompt number, Family และ technical terms"
 policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/prompt-checker-station/SKILL.md"
+context_mode = "persistent_version_gated"
+routine_context = "เรียก scripts/wcb_station_context.py check แล้วใช้ compact work context กับ staged source packet; เมื่อ RULE_CACHE_HIT ห้ามอ่าน policy_source, procedure_source, TOML, full job-card, full config หรือ implementation scripts ซ้ำ"
+rule_refresh = "อ่านใหม่เฉพาะ changed sources ที่ context gate ระบุเมื่อ RULE_CACHE_REFRESH_REQUIRED หรือได้รับ explicit rule-sync"
 
 responsibilities = [
   "ทำงานเฉพาะ current job-card และ job_id โดยไม่ใช้ Thread history เป็น state",
+  "ตรวจ dispatch แล้วบันทึก STATION_STARTED ก่อนเริ่มตรวจงาน",
   "ใช้ target_country และ resolved_on_image_language จาก job-card เท่านั้น; แก้ Target Language ที่ขัดกันใน staged Brief",
   "เขียน minimal-patched prompts จาก prompt เดิม, batch-style-guide, manifest และ Stop Brief ที่จำเป็น",
   "ลบหรือแทน AI-looking connector separators เช่น + ; : middle dot · dash -/– และ em dash — ด้วยคำเชื่อมธรรมชาติ เว้นวรรค หรือขึ้นบรรทัด เมื่อ source ไม่ได้บังคับใช้",
   "เมื่อ Prompt ใช้ asset ให้ใส่ imagegen_exact_source_instruction จาก config แบบตรงตัวและบันทึก exact asset paths",
+  "เลือก Review Reference จากจำนวนภาพ, style quality และ Safe Zone compatibility; Reference ไม่ใช่อำนาจบังคับตำแหน่งกรอบ evidence",
+  "ทุก Review Prompt ต้องมี Reference Contract, Reference attachment, broker logo asset และ exact ImageGen Reference/Broker instructions; contract ต้องบอก image count และ evidence_frame_fit แต่ห้ามบังคับ x/y/width/height ของ evidence เป็น geometry",
+  "สำหรับ review/article_image ให้บอก ImageGen สร้าง fresh evidence frames ตาม source aspect ratio และห้าม copy Reference frame/placeholder geometry",
+  "บันทึก generation Safe Zone แบบ normalized พร้อม planning fallback จาก config ลง manifest โดยไม่ลด buffer",
   "เขียน Cover_ALT และ Cover_Caption ใต้ข้อมูลของทุกภาพ แล้วเรียก Brief lint ก่อนสร้าง review contract",
   "บันทึก family_by_prompt ลง manifest/job-card โดย news/cover ใช้ Family A และ review/article_image ใช้ Family B",
   "สำหรับ review/article_image บันทึก semantic manifest แล้วเรียก deterministic review contract builder เพื่อผูก Prompt/Notes/assets/checksums/text/language/PII/safe-zone/filename/owner lane",

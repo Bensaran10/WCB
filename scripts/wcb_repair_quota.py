@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -49,6 +50,27 @@ def validate_prompt(card: dict[str, Any], prompt: str) -> None:
         raise ValueError(f"Prompt is outside job required_set: {prompt}")
 
 
+def rejected_image(
+    raw_path: str | None,
+    expected_sha: str,
+    workspace: Path,
+) -> str:
+    if not raw_path:
+        raise ValueError("--image-path is required for a failed generation")
+    path = Path(raw_path)
+    resolved = path.resolve() if path.is_absolute() else (workspace / path).resolve()
+    try:
+        relative = resolved.relative_to(workspace)
+    except ValueError as exc:
+        raise ValueError("--image-path must be inside workspace") from exc
+    if not resolved.is_file():
+        raise ValueError("--image-path must identify the rejected image file")
+    actual_sha = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    if actual_sha != expected_sha:
+        raise ValueError("--image-path checksum does not match --image-sha256")
+    return str(relative)
+
+
 def quota_entry(card: dict[str, Any], prompt: str, maximum: int) -> dict[str, Any]:
     facts = card.setdefault("state", {}).setdefault("facts", {})
     quota = facts.setdefault("repair_quota_by_prompt", {})
@@ -83,6 +105,59 @@ def decision(entry: dict[str, Any], generation_round: int, maximum: int) -> dict
     }
 
 
+def mark_prompt_stopped(card: dict[str, Any], prompt: str) -> None:
+    facts = card.setdefault("state", {}).setdefault("facts", {})
+    delivery = facts.get("prompt_delivery")
+    if not isinstance(delivery, dict):
+        delivery = {}
+    items = delivery.get("items")
+    if not isinstance(items, dict):
+        items = {}
+    previous = items.get(prompt)
+    items[prompt] = {
+        **(previous if isinstance(previous, dict) else {}),
+        "status": "STOP_BRIEF_REQUIRED",
+        "repair_terminal_reason": "REPAIR_QUOTA_EXHAUSTED",
+        "repair_terminal_at": now_iso(),
+    }
+    delivery.update({
+        "items": items,
+        "export_ready_prompts": sorted(
+            key for key, row in items.items()
+            if isinstance(row, dict)
+            and row.get("status") == "QC_PASS_READY_FOR_WEBP_EXPORT"
+        ),
+        "exported_prompts": sorted(
+            key for key, row in items.items()
+            if isinstance(row, dict) and row.get("status") == "EXPORTED"
+        ),
+        "repair_pending_prompts": sorted(
+            key for key, row in items.items()
+            if isinstance(row, dict) and row.get("status") == "REPAIR_REQUIRED"
+        ),
+        "stopped_prompts": sorted(
+            key for key, row in items.items()
+            if isinstance(row, dict)
+            and row.get("status") == "STOP_BRIEF_REQUIRED"
+        ),
+        "updated_at": now_iso(),
+    })
+    delivery["status"] = (
+        "ACTIVE"
+        if delivery["repair_pending_prompts"]
+        else "QC_TERMINAL"
+    )
+    facts["prompt_delivery"] = delivery
+    facts["repair_transaction_status"] = "STOP_BRIEF_REQUIRED"
+    active = card.get("state", {}).get("active_prompt_subset")
+    if (
+        isinstance(active, dict)
+        and prompt in active.get("prompts", [])
+        and set(active.get("prompts", [])) == {prompt}
+    ):
+        card["state"].pop("active_prompt_subset", None)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["status", "fail", "pass"])
@@ -90,12 +165,15 @@ def main() -> int:
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--generation-round", type=int)
     parser.add_argument("--image-sha256")
+    parser.add_argument("--image-path")
+    parser.add_argument("--workspace", default=str(ROOT))
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     args = parser.parse_args()
 
     card_path = Path(args.job_card).resolve()
     card = load_json(card_path)
     config = load_json(Path(args.config).resolve())
+    workspace = Path(args.workspace).resolve()
     prompt = args.prompt
     validate_prompt(card, prompt)
     maximum = int(config.get("quality", {}).get("max_regenerate_rounds", 2))
@@ -111,6 +189,11 @@ def main() -> int:
     image_sha = str(args.image_sha256 or "").lower()
     if not SHA256_RE.fullmatch(image_sha):
         raise ValueError("--image-sha256 must be a lowercase 64-character SHA-256")
+    rejected_path = (
+        rejected_image(args.image_path, image_sha, workspace)
+        if args.action == "fail"
+        else None
+    )
     if (
         args.generation_round > 0
         and args.generation_round not in entry.get("repair_rounds_authorized", [])
@@ -181,11 +264,14 @@ def main() -> int:
     entry.setdefault("failures", []).append({
         "event_key": event_key,
         "generation_round": args.generation_round,
+        "image_path": rejected_path,
         "image_sha256": image_sha,
         "recorded_at": now_iso(),
         "decision": outcome,
     })
     entry["latest_decision"] = outcome
+    if outcome["status"] == "STOP_BRIEF_REQUIRED":
+        mark_prompt_stopped(card, prompt)
     atomic_json(card_path, card)
     print(json.dumps({
         **outcome,

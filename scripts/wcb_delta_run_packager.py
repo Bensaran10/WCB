@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -12,6 +13,9 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from wcb_repair_brief import RepairBriefError, normalize_repair_row
+from wcb_repair_subset import build_active_subset
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,6 +84,38 @@ def rel(path: Path, workspace: Path) -> str:
         return str(path.resolve())
 
 
+def extract_repair_briefs(
+    source_result: dict[str, Any],
+    affected: list[str],
+    *,
+    subset_items: dict[str, dict[str, Any]] | None = None,
+    workspace: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    rows = source_result.get("repair_rows")
+    if not isinstance(rows, list):
+        return {}
+    by_prompt: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        prompt = str(row.get("prompt") or "")
+        if prompt not in affected:
+            continue
+        expected = (subset_items or {}).get(prompt, {})
+        normalized = normalize_repair_row(
+            row,
+            prompt=prompt,
+            expected_image_path=expected.get("rejected_image_path"),
+            expected_image_sha256=expected.get("rejected_image_sha256"),
+            workspace=workspace,
+        )
+        by_prompt[prompt] = {
+            "source": "source_result.repair_rows",
+            **normalized,
+        }
+    return by_prompt
+
+
 def matching_source_prompts(card: dict[str, Any], affected: list[str], workspace: Path) -> list[Path]:
     paths = [workspace / str(raw) for raw in card.get("source_prompt_paths", [])]
     if len(paths) == len(card.get("required_set", [])):
@@ -118,6 +154,7 @@ def main() -> int:
     if not isinstance(quota, dict):
         raise SystemExit("repair_quota_by_prompt is missing")
     authorized_rounds: dict[str, int] = {}
+    subset_items: dict[str, dict[str, Any]] = {}
     for prompt in affected:
         entry = quota.get(prompt)
         if not isinstance(entry, dict):
@@ -138,6 +175,69 @@ def main() -> int:
                 f"{prompt}: authorized repair round is missing from quota ledger"
             )
         authorized_rounds[prompt] = repair_round
+        failures = entry.get("failures", [])
+        latest_failure = failures[-1] if isinstance(failures, list) and failures else None
+        rejected_sha = (
+            str(latest_failure.get("image_sha256") or "")
+            if isinstance(latest_failure, dict)
+            else ""
+        )
+        if len(rejected_sha) != 64:
+            raise SystemExit(
+                f"{prompt}: checksum-bound rejected image is missing"
+            )
+        rejected_path_raw = (
+            str(latest_failure.get("image_path") or "")
+            if isinstance(latest_failure, dict)
+            else ""
+        )
+        rejected_path = Path(rejected_path_raw)
+        if not rejected_path.is_absolute():
+            rejected_path = workspace / rejected_path
+        rejected_path = rejected_path.resolve()
+        try:
+            rejected_relative = str(rejected_path.relative_to(workspace))
+        except ValueError as exc:
+            raise SystemExit(
+                f"{prompt}: rejected image path is outside workspace"
+            ) from exc
+        if (
+            not rejected_path.is_file()
+            or hashlib.sha256(rejected_path.read_bytes()).hexdigest()
+            != rejected_sha
+        ):
+            raise SystemExit(
+                f"{prompt}: rejected image path/checksum mismatch"
+            )
+        subset_items[prompt] = {
+            "repair_round": repair_round,
+            "rejected_image_path": rejected_relative,
+            "rejected_image_sha256": rejected_sha,
+        }
+
+    source_result_path = Path(args.source_result)
+    source_result = load_json(source_result_path)
+    try:
+        repair_briefs = extract_repair_briefs(
+            source_result,
+            affected,
+            subset_items=subset_items,
+            workspace=workspace,
+        )
+    except RepairBriefError as exc:
+        raise SystemExit(f"DEFECT_SPECIFIC_REPAIR_BRIEF_REQUIRED: {exc}") from exc
+    policy = config.get("repair_delta_brief_policy", {})
+    if policy.get("defect_specific_required_for_agent02_delta", False):
+        missing = [
+            prompt
+            for prompt in affected
+            if not str(repair_briefs.get(prompt, {}).get("delta_brief") or "").strip()
+        ]
+        if args.target_station == "Agent02" and missing:
+            raise SystemExit(
+                "DEFECT_SPECIFIC_REPAIR_BRIEF_REQUIRED: "
+                + ",".join(missing)
+            )
 
     input_root = config.get("station_input_roots", {}).get(args.target_station)
     if not input_root:
@@ -153,22 +253,33 @@ def main() -> int:
     }
     for path in matching_source_prompts(card, affected, workspace):
         copied["source_prompts"].append(copy_file(path, target_dir, workspace))
-    copied["source_results"].append(copy_file(Path(args.source_result), target_dir, workspace))
+    copied["source_results"].append(copy_file(source_result_path, target_dir, workspace))
     if args.defect_brief:
         copied["defect_briefs"].append(copy_file(Path(args.defect_brief), target_dir, workspace))
     for raw in args.fact_sheet:
         copied["fact_sheets"].append(copy_file(Path(raw), target_dir, workspace))
 
     manifest_path = target_dir / "delta-run-manifest.json"
+    manifest_relative = rel(manifest_path, workspace)
+    active_subset = build_active_subset(
+        card["job_id"],
+        str(card.get("workflow_version") or ""),
+        manifest_relative,
+        subset_items,
+    )
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "workflow_version": card.get("workflow_version"),
         "status": "PASS",
         "job_id": card["job_id"],
         "run_mode": "DELTA_RUN",
         "target_station": args.target_station,
         "affected": affected,
+        "active_prompt_subset": affected,
+        "active_prompt_subset_sha256": active_subset["subset_sha256"],
+        "items": active_subset["items"],
         "authorized_repair_round_by_prompt": authorized_rounds,
+        "repair_briefs": repair_briefs,
         "created_at": now_iso(),
         "job_card": rel(card_path, workspace),
         "copied": copied,
@@ -180,11 +291,17 @@ def main() -> int:
         "compact_context_policy": "affected prompts plus latest defect/result/fact sheets only",
     }
     atomic_json(manifest_path, manifest)
+    state = card.setdefault("state", {})
+    state["active_prompt_subset"] = active_subset
+    state.setdefault("facts", {})["repair_transaction_status"] = "SUBSET_ACTIVE"
+    state["facts"]["repair_subset_sha256"] = active_subset["subset_sha256"]
+    atomic_json(card_path, card)
     print(json.dumps({
         "status": "PASS",
         "job_id": card["job_id"],
         "target_station": args.target_station,
         "affected": affected,
+        "active_prompt_subset_sha256": active_subset["subset_sha256"],
         "manifest": str(manifest_path),
     }, ensure_ascii=False, separators=(",", ":")))
     return 0

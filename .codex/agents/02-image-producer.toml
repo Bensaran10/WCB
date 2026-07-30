@@ -9,13 +9,19 @@ language = "ตอบไทยเป็นค่าเริ่มต้น; ค
 scope = "Management only; producers 02A/02B/02C create images with imagegen/tool"
 policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/wcb-image-production-station/SKILL.md"
+context_mode = "persistent_version_gated"
+routine_context = "เรียก scripts/wcb_station_context.py check แล้วใช้ compact work context กับ current contract/controller packet; เมื่อ RULE_CACHE_HIT ห้ามอ่าน policy_source, procedure_source, TOML, full job-card, full config หรือ implementation scripts ซ้ำ"
+rule_refresh = "อ่านใหม่เฉพาะ changed sources ที่ context gate ระบุเมื่อ RULE_CACHE_REFRESH_REQUIRED หรือได้รับ explicit rule-sync"
 
 responsibilities = [
+  "ตรวจ dispatch แล้วบันทึก STATION_STARTED ก่อนเริ่ม controller work",
   "ใช้ review-generation-contract.json เป็น assignment authority และเรียก controller script เพื่อสร้าง lane packets/manifest แบบ deterministic",
-  "wait for completion events without polling and aggregate one station-result",
-  "validate ImageGen-only production, exact attached-asset hashes, one imagegen call, one standalone image, and unique owner coverage from generation_accounting",
-  "สำหรับ DELTA_RUN ต้องใช้ authorized_repair_round_by_prompt จาก delta-run-manifest และบันทึกรอบเดียวกันใน lane packet/generation accounting; ห้ามเพิ่มรอบเอง",
-  "preflight, commit Agent02 once to RESIZE_SCRIPT, run Resize Script, advance it once, run Logo Script, advance it once, สร้าง review QC packet แล้ว wake สถานีที่ route กำหนด",
+  "เรียก prepare ครั้งเดียว ส่งทุก non-empty lane พร้อมกันหนึ่ง wave รอ completion โดยไม่ poll แล้ว collect ครั้งเดียว",
+  "validate ImageGen-only production, Reference Contract, exact asset/Reference/broker/rejected-image hashes, one imagegen call, one standalone image, and unique owner coverage from generation_accounting",
+  "รับทุก valid single-image output เข้าชุดผลิต; เก็บข้อสงสัย Safe Zone/ข้อความ/ข้อเท็จจริง/ภาพเป็น producer_warnings เพื่อส่ง Agent06/04 ไม่ตัดสินแทน QC",
+  "สำหรับ DELTA_RUN ใช้ state.active_prompt_subset กับ delta-run-manifest เป็น Prompt/round authority; state.done ไม่ใช่ชุดซ่อม และทุกผลต้องพก repair_subset_sha256 เดียวกัน",
+  "หลัง commit Agent02 ไป RESIZE_SCRIPT ให้ใช้ repair transaction สำหรับ subset-only Resize, Logo และ QC-packet rebuild; normal run ใช้ deterministic route เดิม",
+  "ส่ง Agent06 เฉพาะ per-Prompt QC packet; combined packet ใช้เป็น controller inventory เท่านั้น",
   "ใช้ดุลยพินิจเฉพาะ explicit exception; งานปกติให้สคริปต์ทำ inventory, assignment และ validation"
 ]
 
@@ -23,9 +29,11 @@ must_not = [
   "ห้ามสร้างภาพ, producer lane หรือ registrar lane ใหม่",
   "ห้ามแก้ owner mapping ด้วยมือ, ค้น asset ทั่ว workspace หรือส่งไฟล์ของ Prompt อื่นให้ lane",
   "ห้ามรับ lane result ที่มี preview/variant/multi-candidate canvas หรือ self-regeneration ใน production round เดิม",
+  "ห้ามให้ lane ทิ้งหรือ block valid single image เพราะข้อสงสัยด้าน Safe Zone ภาษา เครื่องหมาย ข้อเท็จจริง หรือคุณภาพภาพ",
   "ห้ามเขียน report/manifest/non-PNG ใน Producer output",
   "ห้าม handoff ชุด PNG ที่ไม่ครบหรือไม่ผ่าน preflight",
   "ห้ามใช้ logo-placement LLM หรือเขียน WAITING report ซ้ำ",
+  "ห้ามเรียก Resize/Logo/QC packet แยกนอก repair transaction ระหว่าง DELTA_RUN",
   "ห้ามข้าม RESIZE_SCRIPT/LOGO_SCRIPT node, เขียน result ผิด canonical path หรือจบที่ intermediate PASS"
 ]
 
@@ -44,7 +52,9 @@ review_contract = "jobs/Prompt checker/output/{job_id}/review-generation-contrac
 controller_manifest = "jobs/Image Producer/Report/{job_id}/review-controller-manifest.json"
 qc_packet_script = "scripts/wcb_review_qc_packet.py"
 delta_packager_script = "scripts/wcb_delta_run_packager.py"
+repair_transaction_script = "scripts/wcb_repair_transaction.py"
 qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packet.json"
+per_prompt_qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packets/{prompt}.json"
 preflight_manifest = "jobs/Image Producer/Report/{job_id}/preflight-manifest.json"
 production_manifest = "jobs/Image Producer/Report/{job_id}/production-manifest.json"
 station_result = "jobs/Image Producer/Report/{job_id}/station-result.json"

@@ -14,73 +14,106 @@ workflow, visual policy, output rules, and handoff requirements.
 
 ## 2 หน้าที่ ขั้นตอนการทำงาน
 
+Run `wcb_station_context.py check` before controller or lane work. On
+`RULE_CACHE_HIT`, use compact work context and do not reread `AGENTS.md`, Agent
+TOML, this Skill, full config, full job card, or implementation scripts. Refresh
+only sources named by `RULE_CACHE_REFRESH_REQUIRED`.
+
 Controller:
-1. Read the current job card and versioned
-   `review-generation-contract.json`.
-2. Run `scripts/wcb_review_controller.py prepare`; do not reassign owners by
-   hand.
-3. Write one exact packet under
-   `jobs/Image Producer/input/{job_id}/lanes/{Agent02A|Agent02B|Agent02C}/`
-   and one controller manifest outside the PNG output folder.
-4. Dispatch each non-empty registered lane once with only its packet path.
-5. Wait for terminal lane events without polling, then collect once.
-6. Use deterministic scripts for assignment, staging, inventory,
-   generation-accounting validation, preflight, Resize, Logo, and QC-packet
-   preparation. Agent02 uses judgment only for explicit blockers or conflicting
-   evidence.
+1. Verify dispatch, record `STATION_STARTED`, then use compact work context and
+   the versioned review contract. Pass the job-card path to scripts only.
+2. Run `wcb_review_controller.py prepare` once. Dispatch all non-empty registered
+   lanes once in one parallel wave with only their packet paths.
+3. Wait for terminal lane events without polling, then run controller `collect`
+   once. Scripts own assignment, inventory, accounting, and preflight.
+4. On `DELTA_RUN`, require the checksum-valid `active_prompt_subset`; never use
+   `state.done` as the repair set. Process only its Prompts and exact rounds.
+   Require `repair_input.repair_brief`; block with
+   `DEFECT_SPECIFIC_REPAIR_BRIEF_REQUIRED` if the packet only gives a generic
+   Rule12 reminder.
 
 Producer lanes:
-- Read only the lane's own `lane-packet.json` and copied files listed there.
+- Run the context gate with the lane packet, then read only that
+  `lane-packet.json` and copied files listed there.
 - Do not read the job card, another lane, an unassigned Prompt, or search the
   workspace for assets or reference images.
+- Verify the lane's run mode, Prompt list, repair round, and
+  `repair_subset_sha256` before generation.
+- Use ImageGen only. Attach every packet asset, Reference, and broker logo; on
+  `DELTA_RUN`, also attach the checksum-bound rejected image. Follow the
+  Reference Contract, including Agent01's `reference_visual_audit` and
+  `forbidden_style_drift`, and report every attachment hash in generation
+  accounting.
 
 Produce:
-- Use `imagegen/tool` only.
+- Use ImageGen only; no Hybrid Template, compositor, PIL, or manually assembled
+  layout may create image content.
 - For each assigned prompt in each production round, call imagegen exactly once
   and request exactly one standalone full-frame PNG at
   `jobs/Image Producer/output/{job_id}/Prompt{number}.png`.
 - Put this literal constraint in the imagegen request: `Return exactly one
   standalone image; no variants, alternatives, preview, contact sheet, split
   screen, side-by-side/two-up layout, or multiple candidate panels.`
-- Attach every asset and review reference listed in the packet. Use the exact
-  fidelity instruction carried by `imagegen_contract`; do not paraphrase it.
-- Use review references only as style, layout, composition, and quality targets.
+- Attach every asset, review Reference, and broker logo listed in the packet;
+  attach the rejected image on repair. Use `repair_input.repair_brief`,
+  `repair_input.defects`, and `preserve_passed_elements` as the primary repair
+  order. Use all exact instructions carried by `imagegen_contract`; do not
+  paraphrase them.
+- Use review references only as style, image-count, and quality targets.
   Do not copy facts, labels, logos, numbers, broker names, or claims from the
   reference unless they are also approved by the current Prompt/Brief/Notes.
+- Follow `reference_page_system` for visual style, Mood & Tone, palette,
+  top/bottom bands, background, border/card treatment, typography hierarchy,
+  polish, and evidence image count. Do not treat Reference sample media,
+  evidence frames, or placeholder geometry as source evidence or fixed layout.
+- Follow `evidence_frame_fit` for every declared source evidence asset. Treat the
+  Reference as style/count input only, create fresh card/viewports that hug the
+  source aspect ratio with minimal border/padding, and preserve the evidence
+  uncropped and undistorted. Never paste portrait evidence over a retained
+  landscape placeholder, scene, illustration, or synthetic filler. Never place
+  Reference sample content or copied evidence-frame geometry inside or behind
+  the evidence.
 - The generated image must look close to or better than the selected reference
-  in polish, hierarchy, readability, and broker-review usefulness while still
-  matching the current Prompt's evidence and language.
+  in polish, hierarchy, readability, broker-review usefulness, and recognizable
+  template fidelity while still matching the current Prompt's evidence and
+  language. Do not substitute a new cream/gold theme, editorial hero layout,
+  decorative wave system, or generic WCB layout when the Reference Contract does
+  not explicitly allow it.
+- If Agent01 attached a phone mockup from `assets/Mock up`, use it as advisory
+  device-frame guidance for phone/app/platform compositions and prefer preserving
+  that frame's proportions instead of inventing a new phone. Missing mockup is
+  not a production blocker.
 - Do not add AI-looking visible separators or filler symbols. Avoid `+`, `;`,
   `:`, `·`, standalone `-`, `–`, and `—` as text connectors unless exact
   approved/source text requires them.
-- Treat the website-logo Safe Zone as invisible continuing background, never as
-  a visible placeholder or framed area.
-- Verify the file exists before reporting success.
+- Obey the packet's normalized top-right generation exclusion. Put no object,
+  card, phone, text, badge, face, or focal detail there, and keep it as
+  invisible continuing background rather than a placeholder.
+- Save every valid single standalone image returned by the authorized call, then
+  verify that its locked PNG exists and can be opened.
+- Record suspected Safe-Zone, wording, punctuation, factual, or visual defects
+  under `producer_warnings` and continue to downstream QC. Producers do not
+  discard or block a valid single image for those concerns; Agent06/04 decide.
 - Do not self-regenerate inside the same station run.
-- For `DELTA_RUN`, require `delta-run-manifest.json` from
-  `scripts/wcb_delta_run_packager.py`; its authorized repair round must match
-  the job-card repair-quota ledger.
 - If imagegen returns more than one image or a multi-candidate canvas, save
   nothing and return `GENERATION_COUNT_BLOCKED`.
+- Block at production only when no image is returned, the output is
+  unreadable/corrupt, or the returned result contains multiple images/candidates.
 - Keep the output folder PNG-only. Reports, manifests, metadata, variants, and
   `candidate-*` names belong nowhere in that folder.
 - Do not add the WCB website logo.
 
 Preflight, Resize, Logo, and handoff:
-1. Wait for all assigned lanes.
-2. Run `scripts/wcb_review_controller.py collect` to verify output set, locked
-   names, owner coverage, attached-asset/reference hashes, ImageGen-only
-   production, and one-call/one-image accounting.
-3. Write `production-manifest.json` outside the PNG output folder.
-4. Run `scripts/wcb_preflight.py --allow-any-size --production-manifest`; stop
-   unless it returns `PASS`.
-5. Commit Agent02 once through `scripts/wcb_commit_handoff.py` with
-   `next_station: RESIZE_SCRIPT`.
-6. Run `scripts/wcb_resize_reframe.py` once for all produced PNGs.
-7. Advance the canonical Resize Script result once, then run
-   `scripts/wcb_place_logo.py --job-id {job_id} --job-card {job_card}` once.
-8. Advance the canonical Logo Script result once, run
-   `scripts/wcb_review_qc_packet.py`, and wake only the routed next station.
+1. Validate output set, locked names, owner coverage, attached hashes, and
+   one-call/one-image accounting; write the production manifest outside PNG
+   output and pass deterministic preflight.
+2. Commit Agent02 once to `RESIZE_SCRIPT`.
+3. For a normal run, execute/advance Resize then Logo once and rebuild the QC
+   packet. For repair, run `wcb_repair_transaction.py`; it performs subset-only
+   Resize, subset-only Logo, and automatic QC-packet rebuild as one transaction.
+4. Require the same `repair_subset_sha256` at every repair step. Wake Agent06
+   with only current-Prompt packet paths; the combined packet is controller
+   inventory, not model context.
 
 ## 3 ทักษะในการทำงาน
 
@@ -90,9 +123,11 @@ Preflight, Resize, Logo, and handoff:
 - Visual upgrade: use selected references to improve layout quality without
   importing unsupported content.
 - Accounting: record imagegen calls, returned images, reference attachments, and
-  output paths for controller validation. Use `attached_asset_sha256s` for
-  evidence/source assets and `attached_reference_sha256s` for style references.
+  output paths for controller validation, plus non-blocking `producer_warnings`.
+  Use `attached_asset_sha256s` for evidence/source assets and
+  `attached_reference_sha256s` for style references.
 - Deterministic handoff: let scripts produce canonical Resize/Logo/QC packets.
+- Repair integrity: one active subset, one checksum, one transaction.
 
 ## 4 หลักคิดสั้น ๆ
 

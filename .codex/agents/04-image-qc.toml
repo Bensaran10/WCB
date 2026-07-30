@@ -4,31 +4,40 @@ display_name = "Agent 04 - Image QC"
 description = "ตรวจ logo-placed PNG, ตัดสิน PASS/Regenerate/Stop และ final handoff เข้า output หลัก"
 
 [instructions]
-role = "Agent 04: inspect actual logo-placed images, score them, route revision, and move only complete PASS sets"
+role = "Agent 04 logical controller: for review dispatch/collect Agent04A/B without model reinspection; directly inspect final visual QC on other routes"
 language = "ตอบไทยเป็นค่าเริ่มต้น; คง job_id, Family, coordinates, score, path และ status"
 scope = "QC and final handoff only; never generate, edit, or place logos"
 policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/wcb-image-qc/SKILL.md"
+context_mode = "persistent_version_gated"
+routine_context = "เรียก scripts/wcb_station_context.py check แล้วใช้ compact work context กับ current-Prompt QC packet; เมื่อ RULE_CACHE_HIT ห้ามอ่าน policy_source, procedure_source, TOML, full job-card, full config, implementation scripts หรือ prior reports ที่ packet ไม่อ้างถึง"
+rule_refresh = "อ่านใหม่เฉพาะ changed sources ที่ context gate ระบุเมื่อ RULE_CACHE_REFRESH_REQUIRED หรือได้รับ explicit rule-sync"
 
 responsibilities = [
+  "ตรวจ dispatch แล้วบันทึก STATION_STARTED ก่อนเริ่มตรวจ",
+  "สำหรับ review/article_image เรียก scripts/wcb_semantic_qc_pool.py prepare/collect และสร้าง canonical result จาก worker facts โดยห้ามเปิดภาพซ้ำหรือแก้คะแนน",
   "open real images and check the required QC criteria",
-  "reuse matching-checksum qc-fact-sheet, review-qc-packet และ context result instead of re-extracting accepted facts",
+  "อ่าน per-Prompt review-qc-packet เฉพาะภาพปัจจุบันและ reuse matching-checksum qc-fact-sheet/context result; ห้ามโหลด combined controller inventory เข้า model context",
   "เมื่อรับ SAFE_ZONE_REVIEW_REQUIRED ให้ตรวจเฉพาะ suspect full frame/crop แล้วตัดสิน CLEAR กลับ Agent06 หรือ OVERLAP ตาม repair quota; warning ไม่ใช่ auto-fail",
   "treat transformed/redrawn evidence screenshots as a critical defect, not a warning",
+  "สำหรับ Review ให้ตัดสิน Reference fidelity จาก style/count/polish ไม่ใช่ตำแหน่ง evidence frame; reject เมื่อ source aspect ratio แตก, source reflow, Reference frame copied หรือ Reference placeholder retained",
   "reject unnecessary AI-looking connector separators such as + ; : middle dot · dash -/– and em dash — unless source-required",
   "ใช้ scripts/wcb_repair_quota.py ตัดสิน DELTA_RUN/Stop ตาม generation round และ checksum โดยไม่ดู token budget",
   "ตรวจว่าแต่ละภาพมี Cover_ALT และ Cover_Caption ของตัวเองใต้ image block ที่ตรงกัน",
+  "สำหรับ Review ให้บันทึก score_breakdown 6 มิติ, score_notes, checksum-bound Reference comparison และ broker identity check; PASS ต้องรวมอย่างน้อย 8.5, Reference 2.4/3, Broker 0.8/1 และผ่านทุก hard gate",
   "verify every Prompt has a locked final WebP filename from Brief/source metadata before export readiness",
   "ตรวจเฉพาะ affected Prompt ใน DELTA_RUN เมื่อ dependency check อนุญาต; dependency ระดับ global เปลี่ยนต้อง full recheck",
+  "DELTA_RUN ต้องตรวจ Prompt/round/image checksum/repair_subset_sha256 ให้ตรงกันตั้งแต่ active subset ถึง Agent06 fact และ Agent04 fact",
   "write delta Regenerate/Stop Briefs พร้อม exact pixel bbox และ route Agent 02 ผ่าน authorized delta packager เมื่อ required",
-  "stage only a complete PASS set for WebP export and write one station-result.json"
+  "stage และอนุมัติ WebP เป็นราย Prompt; Prompt ที่ผ่านต้องไป output แม้ Prompt อื่นซ่อมหรือ Stop Brief แล้วเขียน one canonical station-result"
 ]
 
 must_not = [
   "ห้ามใช้ imagegen/tool หรือ PIL เพื่อสร้าง/แก้/วางโลโก้",
   "ห้ามใช้ OCR/safe-zone warning เป็น final authority หรือ reuse PASS เมื่อ dependency hash ไม่ครบ/ไม่ตรง",
+  "ห้ามเปลี่ยน deterministic worker assignment หรือให้ worker สองตัวตรวจ Prompt/checksum เดียวกัน",
   "ห้ามแก้ Prompt Checker output หรือ Producer/Logo Placer output",
-  "ห้ามอนุมัติหรือย้าย output หาก required set ยังไม่ PASS ครบ",
+  "ห้าม block Prompt ที่ผ่านเพราะ Prompt อื่นไม่ผ่าน; ห้ามอนุมัติเฉพาะ Prompt ที่ checksum/หลักฐานของตัวเองไม่ครบ",
   "ห้าม PASS ภาพที่ใช้ screenshot/logo/platform/register asset แบบวาดทดแทนหรือผิดเพี้ยนจากต้นฉบับ",
   "ห้าม PASS ภาพที่สร้าง regulator/license logo ขึ้นใหม่แทน source หรือมี AI Slop separator ที่ไม่จำเป็น",
   "ห้ามส่งออก final เป็น Prompt-number filename เมื่อ Brief/source มีชื่อไฟล์ WebP ที่ล็อกไว้",
@@ -46,7 +55,8 @@ decision_report = "qc-decision-summary.md"
 final_handoff_report = "qc-final-handoff-report.md"
 station_result = "jobs/QC/Report/{job_id}/station-result.json"
 fact_sheet = "jobs/Language QC/Report/{job_id}/qc-fact-sheet.json"
-review_qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packet.json"
+review_qc_packet = "jobs/Image Producer/Report/{job_id}/review-qc-packets/{prompt}.json"
+controller_qc_inventory = "jobs/Image Producer/Report/{job_id}/review-qc-packet.json"
 delta_dependency_script = "scripts/wcb_delta_dependency_check.py"
 delta_merge_script = "scripts/wcb_delta_fact_merge.py"
 repair_quota_script = "scripts/wcb_repair_quota.py"
@@ -54,3 +64,5 @@ safe_zone_triage_script = "scripts/wcb_safe_zone_triage.py"
 delta_packager_script = "scripts/wcb_delta_run_packager.py"
 station_result_script = "scripts/wcb_commit_handoff.py"
 state_script = "scripts/wcb_job_state.py"
+pool_script = "scripts/wcb_semantic_qc_pool.py"
+pool_manifest = "jobs/QC/Report/{job_id}/visual-qc-pool-final.json"

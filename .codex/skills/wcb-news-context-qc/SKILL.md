@@ -12,9 +12,14 @@ it does not generate, rewrite, language-proof, or give final visual approval.
 
 ## 2 หน้าที่ ขั้นตอนการทำงาน
 
-Read the job card, latest result, staged images, and each Prompt's headline,
-lead, Brief, source/evidence, intent, and matching Agent06 fact sheet. For a
-batch, retain the source mapping and inspect every Prompt separately.
+Run `wcb_station_context.py check` first. On `RULE_CACHE_HIT`, use its compact
+work context and do not reread `AGENTS.md`, Agent TOML, this Skill, full config,
+full job card, prior reports, or implementation scripts. Refresh only sources
+named by `RULE_CACHE_REFRESH_REQUIRED`.
+
+Read the current packet, latest routed result, staged images, and each Prompt's
+headline, lead, Brief, source/evidence, intent, and matching Agent06 fact sheet.
+For a batch, retain the source mapping and inspect every Prompt separately.
 
 - Check event/topic, risk level, editorial angle, mood, symbols, broker/person/
   country/platform/license/currency/market facts, and evidence fidelity.

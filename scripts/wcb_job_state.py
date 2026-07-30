@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -11,6 +13,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from wcb_station_queue import station_occupancy
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +38,10 @@ def load_json(path: Path) -> dict[str, Any]:
     return value
 
 
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def atomic_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -52,6 +60,18 @@ def atomic_text(path: Path, value: str) -> None:
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(value)
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def atomic_bytes(path: Path, value: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
             handle.write(value)
         os.replace(temp_name, path)
     finally:
@@ -93,12 +113,229 @@ def audit_path_for(card_path: Path) -> Path:
     return card_path.with_name("audit-events.ndjson")
 
 
-def append_event(card_path: Path, event: str, **facts: Any) -> None:
-    payload = {"at": now_iso(), "event": event, **facts}
+def snapshot_station_result(
+    card_path: Path,
+    result_path: Path,
+    result: dict[str, Any],
+) -> tuple[Path, str]:
+    digest = sha256_file(result_path)
+    snapshot = (
+        card_path.parent
+        / "station-results"
+        / str(result["station"])
+        / f"{digest}.json"
+    )
+    if snapshot.is_file():
+        if sha256_file(snapshot) != digest:
+            raise ValueError("immutable station-result snapshot checksum mismatch")
+    else:
+        atomic_bytes(snapshot, result_path.read_bytes())
+        if sha256_file(snapshot) != digest:
+            raise ValueError("station-result snapshot checksum mismatch")
+    return snapshot, digest
+
+
+def snapshot_result_artifacts(
+    card_path: Path,
+    result: dict[str, Any],
+    result_snapshot: Path,
+) -> dict[str, str]:
+    workspace = workspace_for_card(card_path)
+    snapshots: dict[str, str] = {}
+    for field, label in (
+        ("manifest_path", "manifest"),
+        ("facts_path", "facts"),
+    ):
+        raw = result.get(field)
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        source = Path(raw)
+        source = (
+            source.resolve()
+            if source.is_absolute()
+            else (workspace / source).resolve()
+        )
+        try:
+            source.relative_to(workspace)
+        except ValueError as exc:
+            raise ValueError(
+                f"{field} is outside workspace: {source}"
+            ) from exc
+        if not source.is_file():
+            continue
+        target = result_snapshot.with_suffix(f".{label}.json")
+        digest = sha256_file(source)
+        if target.is_file():
+            if sha256_file(target) != digest:
+                raise ValueError(
+                    f"immutable {label} snapshot checksum mismatch"
+                )
+        else:
+            atomic_bytes(target, source.read_bytes())
+            if sha256_file(target) != digest:
+                raise ValueError(f"{label} snapshot checksum mismatch")
+        snapshots[f"{label}_snapshot"] = str(target)
+        snapshots[f"{label}_sha256"] = digest
+    return snapshots
+
+
+def update_prompt_delivery(
+    card: dict[str, Any],
+    state: dict[str, Any],
+    result: dict[str, Any],
+    snapshot_path: Path,
+    artifact_snapshots: dict[str, str],
+) -> None:
+    if (
+        card.get("job_type") not in REVIEW_FAMILY_JOB_TYPES
+        or result.get("station") != "Agent04"
+    ):
+        return
+    facts = state.setdefault("facts", {})
+    delivery = facts.get("prompt_delivery")
+    if not isinstance(delivery, dict):
+        delivery = {}
+    items = delivery.get("items")
+    if not isinstance(items, dict):
+        items = {}
+    status = str(result.get("status") or "")
+    stopped = "STOP" in status.upper()
+    repair_quota = facts.get("repair_quota_by_prompt", {})
+    if not isinstance(repair_quota, dict):
+        repair_quota = {}
+
+    def prompt_is_stopped(prompt: str) -> bool:
+        entry = repair_quota.get(prompt)
+        latest = entry.get("latest_decision") if isinstance(entry, dict) else None
+        return bool(
+            stopped
+            or (
+                isinstance(latest, dict)
+                and latest.get("status") == "STOP_BRIEF_REQUIRED"
+            )
+        )
+
+    for prompt in result.get("done", []):
+        previous = items.get(prompt, {})
+        prompt_status = (
+            "EXPORTED"
+            if isinstance(previous, dict)
+            and previous.get("status") == "EXPORTED"
+            else "QC_PASS_READY_FOR_WEBP_EXPORT"
+        )
+        items[prompt] = {
+            **(previous if isinstance(previous, dict) else {}),
+            "status": prompt_status,
+            "qc_result_snapshot": str(snapshot_path),
+            **artifact_snapshots,
+        }
+    for prompt in result.get("missing", []):
+        items[prompt] = {
+            **(items.get(prompt, {}) if isinstance(items.get(prompt), dict) else {}),
+            "status": (
+                "STOP_BRIEF_REQUIRED"
+                if prompt_is_stopped(prompt)
+                else "REPAIR_REQUIRED"
+            ),
+            "qc_result_snapshot": str(snapshot_path),
+            **artifact_snapshots,
+        }
+    for prompt in result.get("blocked", []):
+        items[prompt] = {
+            **(items.get(prompt, {}) if isinstance(items.get(prompt), dict) else {}),
+            "status": (
+                "STOP_BRIEF_REQUIRED"
+                if prompt_is_stopped(prompt)
+                else "REPAIR_REQUIRED"
+            ),
+            "qc_result_snapshot": str(snapshot_path),
+            **artifact_snapshots,
+        }
+
+    export_ready = sorted(
+        prompt
+        for prompt, row in items.items()
+        if isinstance(row, dict)
+        and row.get("status") == "QC_PASS_READY_FOR_WEBP_EXPORT"
+    )
+    exported = sorted(
+        prompt
+        for prompt, row in items.items()
+        if isinstance(row, dict) and row.get("status") == "EXPORTED"
+    )
+    repair_pending = sorted(
+        prompt
+        for prompt, row in items.items()
+        if isinstance(row, dict) and row.get("status") == "REPAIR_REQUIRED"
+    )
+    stopped_prompts = sorted(
+        prompt
+        for prompt, row in items.items()
+        if isinstance(row, dict)
+        and row.get("status") == "STOP_BRIEF_REQUIRED"
+    )
+    delivery.update({
+        "status": "ACTIVE" if repair_pending else "QC_TERMINAL",
+        "items": items,
+        "export_ready_prompts": export_ready,
+        "exported_prompts": exported,
+        "repair_pending_prompts": repair_pending,
+        "stopped_prompts": stopped_prompts,
+        "updated_at": now_iso(),
+    })
+    if result.get("done") and "QC_PASS_READY_FOR_WEBP_EXPORT" in status:
+        delivery["latest_export_result_snapshot"] = str(snapshot_path)
+        delivery.update({
+            key: value
+            for key, value in artifact_snapshots.items()
+            if key in {
+                "manifest_snapshot",
+                "manifest_sha256",
+                "facts_snapshot",
+                "facts_sha256",
+            }
+        })
+    facts["prompt_delivery"] = delivery
+
+
+def append_event(
+    card_path: Path,
+    event: str,
+    *,
+    at: str | None = None,
+    **facts: Any,
+) -> dict[str, Any]:
+    payload = {"at": at or now_iso(), "event": event, **facts}
     audit_path = audit_path_for(card_path)
     audit_path.parent.mkdir(parents=True, exist_ok=True)
-    with audit_path.open("a", encoding="utf-8") as handle:
+    with audit_path.open("a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        handle.seek(0, os.SEEK_END)
         handle.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    return payload
+
+
+def load_audit_events(card_path: Path) -> list[dict[str, Any]]:
+    path = audit_path_for(card_path)
+    if not path.is_file():
+        return []
+    events: list[dict[str, Any]] = []
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for line_number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"invalid audit event JSON at {path}:{line_number}"
+                ) from exc
+            if isinstance(value, dict):
+                events.append(value)
+    return events
 
 
 def validate_job_id(job_id: str) -> None:
@@ -327,7 +564,33 @@ def render_human_final_report(card: dict[str, Any]) -> str:
     token_calls = facts.get("token_model_calls")
     token_cost = facts.get("token_cost_thb")
     run_group_cost = facts.get("run_group_known_total_cost_thb")
+    imagegen_calls = facts.get("imagegen_calls")
+    imagegen_cost = facts.get("image_generation_cost_thb")
+    requested_prompts = facts.get(
+        "requested_prompts",
+        len(card.get("required_set", [])),
+    )
+    exported_images = facts.get("final_images", len(final_webps))
+
+    def per_unit(cost: Any, count: Any) -> str:
+        if (
+            not isinstance(cost, (int, float))
+            or not isinstance(count, int)
+            or count <= 0
+        ):
+            return "คำนวณไม่ได้"
+        return f"{float(cost) / count:.2f}"
+
+    full_cost = (
+        float(token_cost) + float(imagegen_cost)
+        if isinstance(token_cost, (int, float))
+        and isinstance(imagegen_cost, (int, float))
+        else None
+    )
     elapsed_seconds = facts.get("job_elapsed_seconds")
+    queue_wait_seconds = facts.get("queue_wait_seconds")
+    execution_time_seconds = facts.get("execution_time_seconds")
+    production_elapsed_seconds = facts.get("production_elapsed_seconds")
     station_active_seconds = facts.get(
         "station_active_time_seconds_summed"
     )
@@ -382,17 +645,52 @@ def render_human_final_report(card: dict[str, Any]) -> str:
         f"- สถานะ: `{facts.get('token_ledger_status', 'ไม่ระบุ')}`",
         f"- Model calls: {token_calls if token_calls is not None else 'ไม่ระบุ'}",
         f"- Total tokens: {token_total if token_total is not None else 'ไม่ระบุ'}",
-        f"- ต้นทุนโดยประมาณ: {token_cost if token_cost is not None else 'ไม่ระบุ'} บาท",
+        f"- Prompt ที่สั่ง: {requested_prompts if requested_prompts is not None else 'ไม่ระบุ'}",
+        f"- ครั้งที่สร้างภาพจริง: {imagegen_calls if imagegen_calls is not None else 'ไม่ระบุ'}",
+        f"- ภาพที่ผ่านและส่งออก: {exported_images if exported_images is not None else 'ไม่ระบุ'}",
+        f"- ต้นทุน Token: {token_cost if token_cost is not None else 'ไม่ระบุ'} บาท",
+        f"- ต้นทุน ImageGen: {imagegen_cost if imagegen_cost is not None else 'ไม่ทราบ (ไม่เดา)'} บาท",
+        f"- ต้นทุนเต็ม: {f'{full_cost:.2f} บาท' if full_cost is not None else 'คำนวณไม่ได้ เพราะไม่มีหลักฐานค่า ImageGen'}",
+        f"- Token ต่อ Prompt ที่สั่ง: {per_unit(token_cost, requested_prompts)} บาท",
+        f"- ImageGen ต่อ Prompt ที่สั่ง: {per_unit(imagegen_cost, requested_prompts)} บาท",
+        f"- ต้นทุนเต็มต่อ Prompt ที่สั่ง: {per_unit(full_cost, requested_prompts)} บาท",
+        f"- Token ต่อภาพที่ส่งออก: {per_unit(token_cost, exported_images)} บาท",
+        f"- ImageGen ต่อภาพที่ส่งออก: {per_unit(imagegen_cost, exported_images)} บาท",
+        f"- ต้นทุนเต็มต่อภาพที่ส่งออก: {per_unit(full_cost, exported_images)} บาท",
         f"- Run group: `{card.get('run_group_id', card['job_id'])}`",
-        f"- ต้นทุนรวม Run group ที่ทราบ: {run_group_cost if run_group_cost is not None else 'ไม่ระบุ'} บาท",
+        f"- ยอดต้นทุน Run group ที่ทราบ: {run_group_cost if run_group_cost is not None else 'ไม่ระบุ'} บาท (เป็นขั้นต่ำถ้ามีงานที่ไม่มีค่า ImageGen)",
         "",
         "## เวลาและคอขวด",
         "",
         (
-            "- เวลาที่ผู้ใช้รอจริง: "
+            "- เวลารวมตั้งแต่เข้าคิว: "
             + (
                 f"{float(elapsed_seconds) / 60:.1f} นาที"
                 if isinstance(elapsed_seconds, (int, float))
+                else "ไม่ระบุ"
+            )
+        ),
+        (
+            "- เวลารอคิว: "
+            + (
+                f"{float(queue_wait_seconds) / 60:.1f} นาที"
+                if isinstance(queue_wait_seconds, (int, float))
+                else "ไม่ระบุสำหรับงานเก่าที่ไม่มี lifecycle events"
+            )
+        ),
+        (
+            "- เวลาผลิตจริง: "
+            + (
+                f"{float(execution_time_seconds) / 60:.1f} นาที"
+                if isinstance(execution_time_seconds, (int, float))
+                else "ไม่ระบุสำหรับงานเก่าที่ไม่มี lifecycle events"
+            )
+        ),
+        (
+            "- เวลาตั้งแต่เริ่มผลิตถึงผลสุดท้าย: "
+            + (
+                f"{float(production_elapsed_seconds) / 60:.1f} นาที"
+                if isinstance(production_elapsed_seconds, (int, float))
                 else "ไม่ระบุ"
             )
         ),
@@ -525,7 +823,7 @@ def state_matches_result(state: dict[str, Any], route: list[str], result: dict[s
     return (
         state.get("status") == state_status
         and state.get("current_station") == state_station
-        and state.get("done") == result["done"]
+        and state.get("processed", state.get("done")) == result["done"]
         and state.get("missing") == result["missing"]
         and state.get("blocked") == result["blocked"]
     )
@@ -547,15 +845,45 @@ def validate_staged_next_input(
     if not input_dir.is_dir() or not any(input_dir.iterdir()):
         raise ValueError(f"next-station input is not staged: {input_dir}")
     if next_station in set(config.get("png_input_stations", [])):
+        required_set = normalize_required(card["required_set"])
+        expected_prompts = required_set
+        partial_enabled = bool(config.get("partial_stop_delivery", {}).get("enabled"))
+        result_done = normalize_required(result.get("done", [])) if result.get("done") else []
+        prompt_level_blocked = [
+            f"Prompt{int(match.group(1))}"
+            for item in result.get("blocked", [])
+            for match in [PROMPT_RE.fullmatch(str(item))]
+            if match
+        ]
+        if (
+            partial_enabled
+            and result_done
+            and set(result_done).issubset(set(required_set))
+            and not (set(result_done) & set(prompt_level_blocked))
+            and set(prompt_level_blocked).issubset(set(required_set))
+        ):
+            expected_prompts = result_done
         missing = [
             prompt
-            for prompt in card["required_set"]
+            for prompt in expected_prompts
             if not (input_dir / f"{prompt}.png").is_file()
         ]
         if missing:
             raise ValueError(
                 f"next-station PNG input incomplete at {input_dir}: {','.join(missing)}"
             )
+        if expected_prompts != required_set:
+            actual_prompts = {
+                f"Prompt{int(match.group(1))}"
+                for path in input_dir.glob("*.png")
+                for match in [PROMPT_RE.fullmatch(path.name)]
+                if path.is_file() and match
+            }
+            extra = sorted(actual_prompts - set(expected_prompts))
+            if extra:
+                raise ValueError(
+                    f"next-station PNG input has extra prompts outside partial subset at {input_dir}: {','.join(extra)}"
+                )
 
 
 def command_init(args: argparse.Namespace) -> int:
@@ -573,6 +901,18 @@ def command_init(args: argparse.Namespace) -> int:
     if args.job_type not in config["routes"]:
         raise ValueError(f"unknown job_type: {args.job_type}")
     required_set = normalize_required(args.required_set)
+    if args.job_type in {"review", "article_image"}:
+        maximum = int(
+            config.get("review_efficiency", {}).get(
+                "max_prompts_per_job",
+                8,
+            )
+        )
+        if len(required_set) > maximum:
+            raise ValueError(
+                "REVIEW_PROMPT_LIMIT_BLOCKED: "
+                f"maximum={maximum} actual={len(required_set)}"
+            )
     route = config["routes"][args.job_type]
     language_required = args.job_type in {
         "review",
@@ -653,14 +993,27 @@ def command_init(args: argparse.Namespace) -> int:
         },
     }
     atomic_json(card_path, card)
+    append_event(
+        card_path,
+        "JOB_QUEUED",
+        status="QUEUED",
+        station=route[0],
+    )
     append_event(card_path, "JOB_INITIALIZED", status="READY", current_station=route[0])
+    append_event(
+        card_path,
+        "STATION_DISPATCHED",
+        station=route[0],
+        source_station="PM_INIT",
+        status="DISPATCHED",
+    )
     print(json.dumps({"status": "PASS", "job_id": args.job_id, "job_card": str(card_path)}, ensure_ascii=False))
     return 0
 
 
-def command_advance(args: argparse.Namespace) -> int:
-    card_path = Path(args.job_card)
-    result_path = Path(args.result)
+def command_advance_unlocked(args: argparse.Namespace) -> int:
+    card_path = Path(args.job_card).resolve()
+    result_path = Path(args.result).resolve()
     card = load_json(card_path)
     result = load_json(result_path)
     validate_result(result, card.get("job_id"))
@@ -688,10 +1041,19 @@ def command_advance(args: argparse.Namespace) -> int:
 
     state = card.setdefault("state", {})
     route = card.get("route_plan", [])
-    latest_result = state.get("latest_result")
+    result_snapshot, result_sha256 = snapshot_station_result(
+        card_path,
+        result_path,
+        result,
+    )
+    result_artifact_snapshots = snapshot_result_artifacts(
+        card_path,
+        result,
+        result_snapshot,
+    )
+    latest_result_sha256 = state.get("latest_result_sha256")
     if (
-        latest_result
-        and Path(latest_result).resolve() == result_path.resolve()
+        latest_result_sha256 == result_sha256
         and state_matches_result(state, route, result)
     ):
         print(json.dumps({
@@ -699,6 +1061,7 @@ def command_advance(args: argparse.Namespace) -> int:
             "job_id": card["job_id"],
             "current_station": state.get("current_station"),
             "next_action": state.get("next_action"),
+            "committed_result_path": str(result_snapshot),
         }, ensure_ascii=False))
         return 0
     if result["station"] not in route:
@@ -707,7 +1070,23 @@ def command_advance(args: argparse.Namespace) -> int:
     if next_station and next_station not in route:
         raise ValueError(f"next_station is outside route: {next_station}")
     current_station = state.get("current_station")
-    if current_station and current_station != result["station"]:
+    parallel_agent04_branch = bool(
+        card.get("job_type") in REVIEW_FAMILY_JOB_TYPES
+        and result["station"] == "Agent04"
+        and current_station in {"MCP_WEBP_EXPORT", "PM_FINAL"}
+        and isinstance(state.get("active_prompt_subset"), dict)
+    )
+    parallel_export_branch = bool(
+        card.get("job_type") in REVIEW_FAMILY_JOB_TYPES
+        and result["station"] == "MCP_WEBP_EXPORT"
+        and current_station == "PM_FINAL"
+    )
+    if (
+        current_station
+        and current_station != result["station"]
+        and not parallel_agent04_branch
+        and not parallel_export_branch
+    ):
         raise ValueError(
             f"out-of-order result: current={current_station} result={result['station']}"
         )
@@ -722,15 +1101,55 @@ def command_advance(args: argparse.Namespace) -> int:
     validate_staged_next_input(config, workspace, card, result)
 
     state_status, state_station = projected_state_for_result(route, result)
+    if parallel_agent04_branch or parallel_export_branch:
+        state_station = str(current_station)
+    active_subset = state.get("active_prompt_subset")
+    state_done = list(state.get("done", []))
+    if isinstance(active_subset, dict) and active_subset.get("status") == "ACTIVE":
+        if result["station"] in {"Agent04", "MCP_WEBP_EXPORT", "PM_FINAL"}:
+            state_done = list(dict.fromkeys(state_done + result["done"]))
+    else:
+        state_done = result["done"]
     state.update({
         "status": state_status,
         "current_station": state_station,
-        "done": result["done"],
+        "done": state_done,
+        "processed": result["done"],
         "missing": result["missing"],
         "blocked": result["blocked"],
-        "latest_result": str(result_path),
+        "latest_result": str(result_snapshot),
+        "latest_canonical_result": str(result_path),
+        "latest_result_sha256": result_sha256,
         "next_action": result["next_action"],
     })
+    update_prompt_delivery(
+        card,
+        state,
+        result,
+        result_snapshot,
+        result_artifact_snapshots,
+    )
+    if (
+        isinstance(active_subset, dict)
+        and active_subset.get("status") == "ACTIVE"
+        and result["station"] == "Agent04"
+        and not is_delta_reroute_status(result["status"])
+    ):
+        active_prompts = set(active_subset.get("prompts", []))
+        terminal_prompts = set(result["done"]) | set(result["missing"])
+        terminal_prompts.update(
+            prompt
+            for prompt in result["blocked"]
+            if isinstance(prompt, str) and PROMPT_RE.fullmatch(prompt)
+        )
+        if active_prompts.issubset(terminal_prompts):
+            state.setdefault("facts", {})["last_repair_subset"] = {
+                **active_subset,
+                "status": "COMPLETED",
+                "completed_by_result": str(result_path),
+            }
+            state["facts"]["repair_transaction_status"] = "QC_TERMINAL"
+            state.pop("active_prompt_subset", None)
     if args.facts_json:
         facts = json.loads(args.facts_json)
         if not isinstance(facts, dict):
@@ -744,16 +1163,163 @@ def command_advance(args: argparse.Namespace) -> int:
         station=result["station"],
         status=result["status"],
         next_station=result.get("next_station"),
-        result_path=str(result_path),
+        result_path=str(result_snapshot),
+        canonical_result_path=str(result_path),
+        result_sha256=result_sha256,
+        result_artifacts=result_artifact_snapshots,
+        branch=(
+            "PROMPT_REPAIR_BRANCH"
+            if parallel_agent04_branch
+            else (
+                "PROMPT_EXPORT_BRANCH"
+                if parallel_export_branch
+                else "MAIN_ROUTE"
+            )
+        ),
     )
+    if result.get("next_station"):
+        append_event(
+            card_path,
+            "STATION_DISPATCHED",
+            station=result["next_station"],
+            source_station=result["station"],
+            status="DISPATCHED",
+            source_result_path=str(result_path),
+        )
     print(json.dumps({
         "status": state_status,
         "result_status": result["status"],
         "job_id": card["job_id"],
         "current_station": state["current_station"],
         "next_action": state["next_action"],
+        "committed_result_path": str(result_snapshot),
     }, ensure_ascii=False))
     return 0 if not is_blocking_status(result["status"]) else 1
+
+
+def command_advance(args: argparse.Namespace) -> int:
+    card_path = Path(args.job_card).resolve()
+    lock_path = card_path.with_suffix(".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        result = command_advance_unlocked(args)
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    return result
+
+
+def command_station_start(args: argparse.Namespace) -> int:
+    card_path = Path(args.job_card).resolve()
+    card = load_json(card_path)
+    station = str(args.station)
+    route = card.get("route_plan", [])
+    if station not in route:
+        raise ValueError(f"station is outside route: {station}")
+    current_station = card.get("state", {}).get("current_station")
+    if current_station and current_station != station:
+        raise ValueError(
+            f"out-of-order station start: current={current_station} start={station}"
+        )
+    if args.at:
+        try:
+            parsed_at = datetime.fromisoformat(
+                str(args.at).replace("Z", "+00:00")
+            )
+        except ValueError as exc:
+            raise ValueError(
+                "STATION_START_BLOCKED: --at must be an ISO-8601 timestamp"
+            ) from exc
+        if parsed_at.tzinfo is None:
+            raise ValueError(
+                "STATION_START_BLOCKED: --at must include a timezone"
+            )
+
+    events = load_audit_events(card_path)
+    latest_dispatch_index: int | None = None
+    latest_wake_index: int | None = None
+    latest_timeout_index: int | None = None
+    latest_start_index: int | None = None
+    latest_result_index: int | None = None
+    for index, event in enumerate(events):
+        if event.get("station") != station:
+            continue
+        name = event.get("event")
+        if name == "STATION_DISPATCHED":
+            latest_dispatch_index = index
+        elif name == "STATION_WAKE_ISSUED":
+            latest_wake_index = index
+        elif name == "STATION_WAKE_TIMEOUT":
+            latest_timeout_index = index
+        elif name == "STATION_STARTED":
+            latest_start_index = index
+        elif name == "STATION_RESULT":
+            latest_result_index = index
+    if latest_dispatch_index is None:
+        raise ValueError(f"STATION_START_BLOCKED: no dispatch event for {station}")
+    if (
+        latest_wake_index is not None
+        and latest_wake_index > latest_dispatch_index
+    ):
+        active_wake = events[latest_wake_index]
+        expected_wake_id = str(active_wake.get("wake_id") or "")
+        if (
+            latest_timeout_index is not None
+            and latest_timeout_index > latest_wake_index
+        ):
+            raise ValueError(
+                "STATION_START_BLOCKED: wake reservation expired; use the "
+                "new requeue dispatch"
+            )
+        if expected_wake_id and args.wake_id != expected_wake_id:
+            raise ValueError(
+                "STATION_START_BLOCKED: --wake-id must match the active "
+                "queue reservation"
+            )
+    if (
+        latest_start_index is not None
+        and latest_start_index > latest_dispatch_index
+        and (
+            latest_result_index is None
+            or latest_result_index < latest_start_index
+        )
+    ):
+        print(json.dumps({
+            "status": "ALREADY_STARTED",
+            "job_id": card["job_id"],
+            "station": station,
+            "event": events[latest_start_index],
+        }, ensure_ascii=False))
+        return 0
+    workspace = workspace_for_card(card_path)
+    station_lock = (
+        workspace
+        / "jobs/Project Manager/Station Queue"
+        / f"{station}.lock"
+    )
+    station_lock.parent.mkdir(parents=True, exist_ok=True)
+    with station_lock.open("a+", encoding="utf-8") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        busy = station_occupancy(workspace, station)
+        if busy is not None and busy.get("job_id") != card.get("job_id"):
+            raise ValueError(
+                "STATION_START_BLOCKED: station already has an active or "
+                f"reserved job: {busy['job_id']}"
+            )
+        event = append_event(
+            card_path,
+            "STATION_STARTED",
+            at=args.at,
+            station=station,
+            status="EXECUTING",
+        )
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    print(json.dumps({
+        "status": "PASS",
+        "job_id": card["job_id"],
+        "station": station,
+        "event": event,
+    }, ensure_ascii=False))
+    return 0
 
 
 def command_set(args: argparse.Namespace) -> int:
@@ -976,6 +1542,13 @@ def build_parser() -> argparse.ArgumentParser:
     advance.add_argument("--config", default=str(DEFAULT_CONFIG))
     advance.add_argument("--workspace", default=str(ROOT))
     advance.set_defaults(func=command_advance)
+
+    station_start = sub.add_parser("station-start")
+    station_start.add_argument("--job-card", required=True)
+    station_start.add_argument("--station", required=True)
+    station_start.add_argument("--wake-id")
+    station_start.add_argument("--at")
+    station_start.set_defaults(func=command_station_start)
 
     set_state = sub.add_parser("set")
     set_state.add_argument("--job-card", required=True)

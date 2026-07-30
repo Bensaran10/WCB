@@ -16,6 +16,8 @@ from typing import Any
 
 from PIL import Image
 
+from wcb_repair_subset import active_prompts, remove_stale_prompt_pngs
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
@@ -224,9 +226,25 @@ def main() -> int:
         raise SystemExit(f"job-card mismatch: expected {args.job_id}, found {card.get('job_id')}")
 
     required_set = normalize_required(card.get("required_set", []))
+    processing_set_raw, repair_subset = active_prompts(card, workspace)
+    processing_set = normalize_required(processing_set_raw)
+    input_dir_default = workspace / "jobs/Logo Placer/input" / args.job_id
+    input_dir_probe = Path(args.input_dir).resolve() if args.input_dir else input_dir_default
+    actual_prompt_names = {
+        normalize_prompt(path.name)
+        for path in input_dir_probe.glob("*.png")
+        if path.is_file() and PROMPT_RE.fullmatch(path.name)
+    } if input_dir_probe.exists() else set()
+    partial_run = repair_subset is not None
+    if actual_prompt_names and actual_prompt_names != set(processing_set):
+        raise SystemExit(
+            "logo input Prompt set must match active_prompt_subset or required_set: "
+            f"actual={sorted(actual_prompt_names)} expected={processing_set}"
+        )
+    route_blocked_prompts: list[str] = []
     family_map = normalize_family_map(card, required_set, args.family)
     next_station = args.next_station or card.get("logo_next_station") or "NONE"
-    input_dir = Path(args.input_dir).resolve() if args.input_dir else workspace / "jobs/Logo Placer/input" / args.job_id
+    input_dir = input_dir_probe
     output_dir = Path(args.output_dir).resolve() if args.output_dir else workspace / "jobs/Logo Placer/output" / args.job_id
     require_exact_path(input_dir, workspace / "jobs/Logo Placer/input" / args.job_id, "input_dir")
     require_exact_path(output_dir, workspace / "jobs/Logo Placer/output" / args.job_id, "output_dir")
@@ -237,8 +255,29 @@ def main() -> int:
     )
     manifest_path = output_dir / "logo-placement-manifest.json"
     result_path = output_dir / "station-result.json"
+    repair_subset_sha = (
+        str(repair_subset["subset_sha256"])
+        if repair_subset is not None
+        else None
+    )
+    resize_rows: dict[str, dict[str, Any]] = {}
+    if repair_subset is not None:
+        resize_path = (
+            workspace
+            / "jobs/Resize Script/output"
+            / args.job_id
+            / "resize-reframe-manifest.json"
+        )
+        resize_manifest = load_json(resize_path)
+        if resize_manifest.get("repair_subset_sha256") != repair_subset_sha:
+            raise SystemExit("resize manifest repair subset checksum mismatch")
+        resize_rows = {
+            str(row.get("prompt")): row
+            for row in resize_manifest.get("files", [])
+            if isinstance(row, dict) and row.get("prompt")
+        }
 
-    expected_input = {f"{item}.png" for item in required_set}
+    expected_input = {f"{item}.png" for item in processing_set}
     actual_png = {path.name for path in input_dir.glob("*.png")} if input_dir.exists() else set()
     missing = sorted(item[:-4] for item in expected_input - actual_png)
     extra = sorted(actual_png - expected_input)
@@ -272,13 +311,18 @@ def main() -> int:
     files: list[dict[str, Any]] = []
     done: list[str] = []
 
-    for prompt in required_set:
+    for prompt in processing_set:
         source = input_dir / f"{prompt}.png"
         inspected = inspect_png(source, canvas)
         if inspected["status"] != "PASS":
             if prompt not in missing:
                 blocked.append(f"{prompt}:{inspected['problem']}")
             continue
+        if repair_subset is not None:
+            resize_row = resize_rows.get(prompt, {})
+            if resize_row.get("sha256") != inspected["sha256"]:
+                blocked.append(f"{prompt}:resize-to-logo_checksum_mismatch")
+                continue
         family = family_map.get(prompt)
         if family not in logo_cfg["families"]:
             blocked.append(f"{prompt}:missing_or_invalid_family")
@@ -330,8 +374,9 @@ def main() -> int:
         files.append(entry)
         done.append(prompt)
 
-    complete = not missing and not blocked and sorted(done) == sorted(required_set)
+    complete = not missing and not blocked and sorted(done) == sorted(processing_set)
     staged: list[dict[str, Any]] = []
+    removed_staged_pngs: list[Path] = []
     if complete and next_station != "NONE":
         station_root = config["station_input_roots"].get(next_station)
         if not station_root:
@@ -339,6 +384,11 @@ def main() -> int:
             complete = False
         else:
             handoff_dir = workspace / station_root / args.job_id
+            if partial_run:
+                removed_staged_pngs = remove_stale_prompt_pngs(
+                    handoff_dir,
+                    set(processing_set),
+                )
             for entry in files:
                 source = workspace / entry["output"]
                 target = handoff_dir / f"{entry['prompt']}.png"
@@ -365,9 +415,23 @@ def main() -> int:
         "created_at": now_iso(),
         "job_card": relative(card_path, workspace),
         "required_set": required_set,
+        "processing_set": processing_set,
+        "prompt_level_partial": partial_run,
+        "run_mode": "DELTA_RUN" if partial_run else "NORMAL_RUN",
+        "repair_subset_sha256": repair_subset_sha,
+        "repair_round_by_prompt": (
+            {
+                prompt: repair_subset["items"][prompt]["repair_round"]
+                for prompt in processing_set
+            }
+            if repair_subset is not None
+            else {}
+        ),
         "done": done,
         "missing": missing,
-        "blocked": blocked,
+        "blocked": route_blocked_prompts + blocked,
+        "prompt_level_blocked_prompts": route_blocked_prompts,
+        "script_blockers": blocked,
         "input_dir": relative(input_dir, workspace),
         "output_dir": relative(output_dir, workspace),
         "next_station": None if next_station == "NONE" else next_station,
@@ -375,6 +439,9 @@ def main() -> int:
         "logo_sha256": logo_sha,
         "files": files,
         "staged": staged,
+        "stale_staged_pngs_removed": [
+            relative(path, workspace) for path in removed_staged_pngs
+        ],
     }
     result = station_result(
         status=status,
@@ -382,7 +449,7 @@ def main() -> int:
         required_set=required_set,
         done=done,
         missing=missing,
-        blocked=blocked,
+        blocked=route_blocked_prompts + blocked,
         manifest_path=manifest_path,
         next_station=None if status == "BLOCKED" or next_station == "NONE" else next_station,
         workflow_version=card.get("workflow_version") or config.get("workflow_version"),

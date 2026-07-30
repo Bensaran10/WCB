@@ -15,6 +15,8 @@ from typing import Any
 
 from PIL import Image
 
+from wcb_repair_subset import active_prompts, remove_stale_prompt_pngs
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
@@ -141,13 +143,48 @@ def main() -> int:
         raise SystemExit("--prompt count must match --source count")
 
     required_set = card.get("required_set", [])
-    if sorted(prompts) != sorted(required_set):
-        raise SystemExit(f"resize prompt set must match required_set: prompts={prompts}, required_set={required_set}")
+    processing_set, repair_subset = active_prompts(card, workspace)
+    partial_run = repair_subset is not None
+    if sorted(prompts) != sorted(processing_set):
+        raise SystemExit(
+            "resize prompt set must match active_prompt_subset or required_set: "
+            f"prompts={prompts}, processing_set={processing_set}"
+        )
 
     source_paths = [(workspace / source).resolve() for source in sources]
     for source in source_paths:
         if not source.is_file():
             raise SystemExit(f"missing source asset: {source}")
+    production_rows: dict[str, Any] = {}
+    repair_subset_sha = None
+    if repair_subset is not None:
+        repair_subset_sha = str(repair_subset["subset_sha256"])
+        production_path = (
+            workspace
+            / "jobs/Image Producer/Report"
+            / args.job_id
+            / "production-manifest.json"
+        )
+        production = load_json(production_path)
+        if production.get("repair_subset_sha256") != repair_subset_sha:
+            raise SystemExit("production manifest repair subset checksum mismatch")
+        production_rows = {
+            str(row.get("prompt")): row
+            for row in production.get("files", {}).values()
+            if isinstance(row, dict) and row.get("prompt")
+        }
+        if not production_rows:
+            production_rows = {
+                str(prompt): row
+                for prompt, row in production.get("files", {}).items()
+                if isinstance(row, dict)
+            }
+        for prompt, source in zip(prompts, source_paths):
+            row = production_rows.get(prompt, {})
+            if row.get("sha256") != sha256_file(source):
+                raise SystemExit(
+                    f"{prompt}: production-to-resize checksum mismatch"
+                )
 
     canvas = tuple(config.get("production_policy", {}).get("canvas", [1024, 576]))
     if canvas != (1024, 576):
@@ -164,6 +201,14 @@ def main() -> int:
         raise SystemExit(f"next station has no input root: {next_station}")
 
     next_input_dir = workspace / next_input_root / args.job_id
+    removed_staged_pngs = (
+        remove_stale_prompt_pngs(
+            next_input_dir,
+            set(processing_set),
+        )
+        if partial_run
+        else []
+    )
     files = []
     manifest_path = output_dir / "resize-reframe-manifest.json"
     result_path = output_dir / "station-result.json"
@@ -180,6 +225,7 @@ def main() -> int:
             {
                 "prompt": prompt,
                 "source_asset": relative(source, workspace),
+                "source_sha256": sha256_file(source),
                 "output_png": relative(output_png, workspace),
                 "staged_png": relative(staged_png, workspace),
                 "sha256": sha256_file(staged_png),
@@ -192,11 +238,28 @@ def main() -> int:
         )
 
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "workflow_version": card.get("workflow_version") or config.get("workflow_version"),
         "job_id": args.job_id,
         "station": "RESIZE_SCRIPT",
         "created_at": now_iso(),
+        "prompt_level_partial": partial_run,
+        "run_mode": "DELTA_RUN" if partial_run else "NORMAL_RUN",
+        "repair_subset_sha256": repair_subset_sha,
+        "repair_round_by_prompt": (
+            {
+                prompt: repair_subset["items"][prompt]["repair_round"]
+                for prompt in prompts
+            }
+            if repair_subset is not None
+            else {}
+        ),
+        "required_set": required_set,
+        "stale_staged_pngs_removed": [
+            relative(path, workspace) for path in removed_staged_pngs
+        ],
+        "done": prompts,
+        "blocked": [],
         "files": files,
     }
     atomic_json(manifest_path, manifest)
@@ -213,7 +276,7 @@ def main() -> int:
         "blocked": [],
         "manifest_path": str(manifest_path),
         "next_station": next_station,
-        "next_action": f"run {next_station}",
+        "next_action": f"run {next_station} for active_prompt_subset" if partial_run else f"run {next_station}",
         "created_at": now_iso(),
         "preflight_result": "PASS",
         "facts_path": None,

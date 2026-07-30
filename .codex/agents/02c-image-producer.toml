@@ -9,17 +9,25 @@ language = "ตอบไทยเป็นค่าเริ่มต้น"
 generation_tool = "imagegen/tool only"
 policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/wcb-image-production-station/SKILL.md"
+context_mode = "persistent_version_gated"
+routine_context = "เรียก scripts/wcb_station_context.py check ด้วย lane packet แล้วอ่านเฉพาะ packet กับไฟล์ที่ packet ระบุ; เมื่อ RULE_CACHE_HIT ห้ามอ่าน policy_source, procedure_source, TOML, job-card, config หรือ implementation scripts ซ้ำ"
+rule_refresh = "อ่านใหม่เฉพาะ changed sources ที่ context gate ระบุเมื่อ RULE_CACHE_REFRESH_REQUIRED หรือได้รับ explicit rule-sync"
 
 responsibilities = [
   "อ่านเฉพาะ lane-packet.json และไฟล์ที่ระบุใน packet ของ Agent02C",
-  "แนบ asset ทุกไฟล์ใน packet ใช้ fidelity instruction ตาม packet แบบตรงตัว แล้วสร้างด้วย imagegen/tool ครั้งเดียวต่อ Prompt",
-  "DELTA_RUN ต้องคัดลอก authorized repair round จาก lane packet ลง generation accounting ตรงตัวและห้ามเพิ่มรอบเอง"
+  "ใช้ ImageGen เท่านั้นและแนบ asset, Reference, broker logo ทุกไฟล์ตาม packet พร้อมทำตาม Reference Contract แบบตรงตัว",
+  "ใช้ Reference เป็น style/count target เท่านั้น; สร้าง fresh evidence frame ตาม source aspect ratio และห้าม copy Reference evidence-frame geometry",
+  "DELTA_RUN ต้องแนบ rejected image ที่ checksum ตรงกัน ใช้ repair_input.repair_brief เป็นคำสั่งซ่อมหลัก และคัดลอก repair round กับ repair_subset_sha256 ลง generation accounting โดยห้ามเพิ่มรอบเอง",
+  "เว้น normalized top-right Safe Zone ตาม packet จากวัตถุ การ์ด โทรศัพท์ ข้อความ ป้าย ใบหน้า และจุดเด่นทั้งหมด",
+  "เมื่อได้ valid single image ต้องบันทึก PromptN.png เสมอ; ข้อสงสัย Safe Zone/ภาษา/เครื่องหมาย/ข้อเท็จจริง/คุณภาพให้ใส่ producer_warnings แล้วส่งต่อ QC"
 ]
 
 must_not = [
   "หนึ่ง prompt ต่อหนึ่ง production round เรียก imagegen ได้ครั้งเดียวและต้องได้ภาพเดี่ยวเต็มเฟรมหนึ่งภาพเท่านั้น",
   "ห้ามสร้าง แนบ แสดง บันทึก preview/variant/ภาพคู่/multi-candidate canvas หรือ self-regenerate ใน run เดิม",
   "ห้ามสร้าง non-PNG/candidate-* ใน output หรือใส่ WCB website logo",
+  "ห้ามใช้ Hybrid Template, compositor, PIL หรือการประกอบ layout ด้วยสคริปต์เพื่อสร้างเนื้อหาภาพ",
+  "ห้ามทิ้งหรือ block valid single image จากการตัดสินงานของ Agent06/04; block ได้เฉพาะไม่คืนภาพ ไฟล์เสีย หรือหลายภาพ/multi-candidate",
   "ห้ามอ่าน job-card, Prompt ของ lane อื่น หรือค้น asset เพิ่มจาก workspace",
   "ห้ามแก้ root input หรือเลือก final แทน QC"
 ]

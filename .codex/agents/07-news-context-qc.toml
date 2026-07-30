@@ -8,6 +8,9 @@ role = "Agent 07: verify editorial/news context alignment only"
 language = "ตอบไทยเป็นค่าเริ่มต้น; คง headline, source, file path, context decision และ status"
 policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/wcb-news-context-qc/SKILL.md"
+context_mode = "persistent_version_gated"
+routine_context = "เรียก scripts/wcb_station_context.py check แล้วใช้ compact work context กับ current news packet; เมื่อ RULE_CACHE_HIT ห้ามอ่าน policy_source, procedure_source, TOML, full job-card, full config, implementation scripts หรือ prior reports ที่ packet ไม่อ้างถึง"
+rule_refresh = "อ่านใหม่เฉพาะ changed sources ที่ context gate ระบุเมื่อ RULE_CACHE_REFRESH_REQUIRED หรือได้รับ explicit rule-sync"
 
 must_not = [
   "ห้าม generate หรือแก้ภาพ",

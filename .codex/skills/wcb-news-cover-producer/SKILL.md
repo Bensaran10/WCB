@@ -12,10 +12,15 @@ paths, handoff rules, production limits, and brand authority.
 
 ## 2 หน้าที่ ขั้นตอนการทำงาน
 
-Read the current job card and only the routed Prompt packet: its Brief, headline,
-lead, source/evidence, approved text, resolved language, required output, named
-assets, and only needed brand values. For a batch, use each Prompt's mapping;
-never mix article facts or assets.
+Run `wcb_station_context.py check` first. On `RULE_CACHE_HIT`, use its compact
+work context and do not reread `AGENTS.md`, Agent TOML, this Skill, full config,
+full job card, or implementation scripts. Refresh only sources named by
+`RULE_CACHE_REFRESH_REQUIRED`.
+
+Read only the routed Prompt packet: its Brief, headline, lead, source/evidence,
+approved text, resolved language, required output, named assets, and needed
+brand values. For a batch, use each Prompt's mapping; never mix article facts or
+assets.
 
 - Create only requested PNGs in the job output folder with ImageGen.
 - For every required Prompt and authorized round, make exactly one ImageGen call

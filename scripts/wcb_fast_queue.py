@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from wcb_station_queue import reserve_next, station_occupancy
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
@@ -238,40 +240,6 @@ def stage_agent01(pkg: Package, config: dict[str, Any], dry_run: bool) -> str:
     return "staged"
 
 
-def station_busy(station: str) -> dict[str, str] | None:
-    if not PM_REPORT_ROOT.exists():
-        return None
-    for path in sorted(PM_REPORT_ROOT.glob("*/job-card.json")):
-        try:
-            card = load_json(path)
-        except (OSError, json.JSONDecodeError, ValueError):
-            continue
-        state = card.get("state", {})
-        status = str(state.get("status") or "")
-        current = str(state.get("current_station") or "")
-        if current != station or status in TERMINAL_STATUSES:
-            continue
-        if status == "READY":
-            continue
-        return {
-            "job_id": str(card.get("job_id") or path.parent.name),
-            "status": status,
-            "current_station": current,
-        }
-    return None
-
-
-def next_ready_job(job_ids: list[str], station: str) -> dict[str, Any] | None:
-    for job_id in job_ids:
-        card = load_card(job_id)
-        if not card:
-            continue
-        state = card.get("state", {})
-        if state.get("status") == "READY" and state.get("current_station") == station:
-            return {"job_id": job_id, "card": card}
-    return None
-
-
 def write_dispatch_note(pkg: Package, config: dict[str, Any], dry_run: bool) -> Path:
     version = config.get("workflow_version")
     staged_input = ROOT / config["station_input_roots"]["Agent01"] / pkg.job_id
@@ -358,27 +326,41 @@ def main() -> int:
             "status": status or action,
         })
 
-    busy = station_busy("Agent01")
-    dispatch = None
-    ready = next_ready_job(queued_job_ids, "Agent01") if not busy else None
-    if ready:
-        job_id = ready["job_id"]
-        pkg = next(pkg for pkg in packages if pkg.job_id == job_id)
-        note = write_dispatch_note(pkg, config, args.dry_run)
-        dispatch = {
-            "station": "Agent01",
-            "job_id": job_id,
-            "thread_id": config["registered_station_tasks"]["Agent01"]["thread_id"],
-            "dispatch_note": str(note),
-            "job_card": str(card_path(job_id)),
-            "staged_input": str(ROOT / config["station_input_roots"]["Agent01"] / job_id),
-            "result_path": str(ROOT / "jobs/Prompt checker/output" / job_id / "station-result.json"),
-            "locked_filename": locked_by_job.get(job_id),
-            "target_country": pkg.target_country,
-            "on_image_language": pkg.on_image_language,
-            "language_source": str(Path(config.get("target_language_policy", {}).get("country_language_map_path", ""))),
-            "wake_rule": "send exactly this one job; do not dispatch another Agent01 job until this leaves Agent01",
-        }
+    busy = station_occupancy(ROOT, "Agent01")
+    reservation = reserve_next(
+        workspace=ROOT,
+        config=config,
+        station="Agent01",
+        commit=not args.dry_run,
+    )
+    dispatch = reservation.get("dispatch")
+    if isinstance(dispatch, dict):
+        job_id = str(dispatch["job_id"])
+        pkg = next((row for row in packages if row.job_id == job_id), None)
+        if pkg is not None:
+            note = write_dispatch_note(pkg, config, args.dry_run)
+            dispatch.update({
+                "dispatch_note": str(note),
+                "staged_input": str(
+                    ROOT / config["station_input_roots"]["Agent01"] / job_id
+                ),
+                "locked_filename": locked_by_job.get(job_id),
+                "target_country": pkg.target_country,
+                "on_image_language": pkg.on_image_language,
+                "language_source": str(Path(
+                    config.get("target_language_policy", {}).get(
+                        "country_language_map_path",
+                        "",
+                    )
+                )),
+            })
+        dispatch.update({
+            "selected_from_central_fifo": True,
+            "wake_rule": (
+                "send exactly this oldest central FIFO reservation; the next "
+                "Agent01 job is released after this job commits"
+            ),
+        })
 
     queue_id = args.queue_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     manifest = {
@@ -390,7 +372,9 @@ def main() -> int:
         "required_set": args.required_set,
         "dry_run": args.dry_run,
         "station_policy": "stage many, dispatch one per station only when free",
+        "queue_scope": "CENTRAL_FIFO_ACROSS_ALL_BATCHES",
         "agent01_busy": busy,
+        "reservation_status": reservation["status"],
         "jobs": rows,
         "next_dispatch": dispatch,
     }

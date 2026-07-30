@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report WCB registered-station thread rotation recommendations without mutation."""
+"""Assess WCB station thread health and emit idle-gated rotation candidates."""
 
 from __future__ import annotations
 
@@ -96,18 +96,32 @@ def main() -> int:
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--sessions-root", default=str(DEFAULT_SESSIONS))
     parser.add_argument("--station", action="append")
+    parser.add_argument(
+        "--idle-station",
+        action="append",
+        help="Station with externally confirmed idle status; repeat as needed.",
+    )
     parser.add_argument("--now", help="ISO timestamp override for deterministic tests")
     args = parser.parse_args()
 
     config = load_json(Path(args.config).resolve())
     policy = config.get("thread_health", {})
-    if policy.get("recommendation_only") is not True:
-        raise SystemExit("thread-health policy must be recommendation_only")
+    context_policy = config.get("context_policy", {})
+    activation = config.get("workflow_activation", {})
+    automatic = (
+        activation.get("status") == "ACTIVE"
+        and activation.get("auto_rotation_allowed") is True
+        and policy.get("mode") == "auto_rotate_idle_only"
+        and policy.get("recommendation_only") is False
+        and policy.get("rotation_requires_user_command") is False
+        and context_policy.get("thread_rotation_auto_allowed") is True
+    )
     input_threshold = int(policy.get("input_token_threshold", 100000))
     age_threshold = float(policy.get("age_days_threshold", 7))
     error_enabled = policy.get("system_error_recommends_rotation", True) is True
     now = parse_time(args.now) if args.now else datetime.now(timezone.utc)
     wanted = set(args.station or [])
+    idle_stations = set(args.idle_station or [])
     rows = []
     registry = config.get("registered_station_tasks", {})
     sessions_root = Path(args.sessions_root).expanduser().resolve()
@@ -135,19 +149,54 @@ def main() -> int:
                 reasons.append("SYSTEM_ERROR_OBSERVED")
         else:
             reasons.append("SESSION_LOG_MISSING")
+        session_missing = "SESSION_LOG_MISSING" in reasons
+        eligible = bool(reasons) and automatic and not session_missing and station in idle_stations
+        if eligible:
+            status = "AUTO_ROTATION_REQUIRED"
+        elif reasons and automatic:
+            status = (
+                "HEALTH_CHECK_BLOCKED_SESSION_LOG_MISSING"
+                if session_missing
+                else "ROTATION_PENDING_IDLE_CONFIRMATION"
+            )
+        elif reasons:
+            status = policy.get("status", "ROTATION_RECOMMENDED")
+        else:
+            status = "HEALTHY"
         rows.append({
             "station": station,
             "thread_id": thread_id,
             "session_path": str(path) if path else None,
-            "status": policy.get("status", "ROTATION_RECOMMENDED") if reasons else "HEALTHY",
+            "status": status,
             "reasons": reasons,
+            "idle_confirmed": station in idle_stations,
+            "auto_rotation_eligible": eligible,
             **facts,
         })
 
+    candidates = [
+        row["station"] for row in rows if row["auto_rotation_eligible"]
+    ]
+    pending_idle = [
+        row["station"]
+        for row in rows
+        if row["status"] == "ROTATION_PENDING_IDLE_CONFIRMATION"
+    ]
+    if candidates:
+        report_status = "AUTO_ROTATION_REQUIRED"
+    elif pending_idle:
+        report_status = "ROTATION_PENDING_IDLE_CONFIRMATION"
+    elif any(row["reasons"] for row in rows):
+        report_status = "ROTATION_RECOMMENDED"
+    else:
+        report_status = "HEALTHY"
     report = {
-        "status": "ROTATION_RECOMMENDED" if any(row["reasons"] for row in rows) else "HEALTHY",
-        "recommendation_only": True,
+        "status": report_status,
+        "automatic_rotation_enabled": automatic,
+        "recommendation_only": not automatic,
         "mutations_performed": [],
+        "auto_rotation_candidates": candidates,
+        "pending_idle_confirmation": pending_idle,
         "checked_at": now.isoformat(),
         "thresholds": {
             "input_tokens": input_threshold,
@@ -155,7 +204,17 @@ def main() -> int:
             "system_error": error_enabled,
         },
         "stations": rows,
-        "next_action": "present recommendation to user; rotate only on explicit user command",
+        "transaction_order": context_policy.get(
+            "thread_rotation_transaction_order",
+            [],
+        ),
+        "next_action": (
+            "PM rotates candidates transactionally before model preflight"
+            if candidates
+            else "confirm station idle before automatic rotation"
+            if pending_idle
+            else "no rotation required"
+        ),
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

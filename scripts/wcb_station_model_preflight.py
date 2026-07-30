@@ -133,6 +133,12 @@ def main() -> int:
                 for station in config.get("review_efficiency", {}).get("registered_lanes", [])
                 if station in registry
             )
+            for pool_key in ("language_qc_pool", "visual_qc_pool"):
+                route_stations.update(
+                    station
+                    for station in config.get(pool_key, {}).get("workers", [])
+                    if station in registry
+                )
         route_stations.add("Agent00")
         wanted &= route_stations
     rows = []

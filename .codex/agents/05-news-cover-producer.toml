@@ -9,6 +9,9 @@ language = "ตอบไทยเป็นค่าเริ่มต้น; ค
 generation_tool = "imagegen/tool only"
 policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/wcb-news-cover-producer/SKILL.md"
+context_mode = "persistent_version_gated"
+routine_context = "เรียก scripts/wcb_station_context.py check แล้วใช้ compact work context กับ routed Prompt packet; เมื่อ RULE_CACHE_HIT ห้ามอ่าน policy_source, procedure_source, TOML, full job-card, full config หรือ implementation scripts ซ้ำ"
+rule_refresh = "อ่านใหม่เฉพาะ changed sources ที่ context gate ระบุเมื่อ RULE_CACHE_REFRESH_REQUIRED หรือได้รับ explicit rule-sync"
 
 must_not = [
   "ห้ามรับงานรีวิวทั่วไปถ้า PM ไม่ route เป็น news/cover",

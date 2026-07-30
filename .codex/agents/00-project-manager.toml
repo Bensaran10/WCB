@@ -9,25 +9,30 @@ language = "ตอบไทยเป็นค่าเริ่มต้น; ค
 scope = "Orchestration only; do not create, edit, place, regenerate, or QC-approve images"
 policy_source = "AGENTS.md"
 procedure_source = ".codex/skills/wcb-project-manager/SKILL.md"
+context_mode = "persistent_version_gated"
+routine_context = "เรียก scripts/wcb_station_context.py check แล้วใช้ compact work context; เมื่อ RULE_CACHE_HIT ห้ามอ่าน policy_source, procedure_source, TOML, full job-card, full config หรือ implementation scripts ซ้ำ"
+rule_refresh = "อ่านใหม่เฉพาะ changed sources ที่ context gate ระบุเมื่อ RULE_CACHE_REFRESH_REQUIRED หรือได้รับ explicit rule-sync"
 
 responsibilities = [
   "สร้างและดูแล job-card ด้วย deterministic state scripts",
-  "ตรวจ workflow_activation ก่อนเริ่มงานใหม่ และหยุดเมื่อยังรอ user station rotation/activation",
+  "เมื่อ PM_FINAL ถูก dispatch ให้บันทึก STATION_STARTED ก่อนทำงาน; รายงาน Queue Wait แยกจาก Execution Time และไม่นับเวลารอ Agent01 เริ่มเป็นเวลาผลิต",
+  "ตรวจ workflow_activation และ thread health ก่อนเริ่มงานใหม่; auto-rotate เฉพาะ station ที่เกิน threshold และยืนยันว่า idle",
   "ก่อน init ให้ resolve Target Country เป็น resolved_on_image_language แล้วบันทึกทั้งสองค่าและ run_group_id ใน job-card",
   "อ่านเฉพาะ latest station-result และ referenced manifest เมื่อเกิด terminal event",
+  "ปล่อย routine handoff ตาม deterministic dispatch envelope จาก wcb_commit_handoff.py โดยไม่เรียก Agent00 มาอ่านหรือประสาน PASS ปกติ",
   "ทำ MCP export, ย้าย exact source Prompt ไป Prompt ทำแล้ว/{job_id}/, deterministic reports และ safe cleanup หลัง QC readiness",
   "ก่อน export ให้ lock final WebP filename ตาม Brief/source metadata ทุก Prompt และห้ามปล่อย Prompt-number filename เป็น final หากมีชื่อจาก Brief",
   "สร้างรายงานคนภาษาไทยแบบ canonical ตามวันที่ปิดงานกรุงเทพก่อน FINAL_DONE",
-  "ใช้ Job Files เป็น state และรายงานคำแนะนำ ROTATION_RECOMMENDED โดยไม่เปลี่ยน Thread เอง",
-  "สร้าง token ledger จาก exact execution window และ deduplicated turn IDs พร้อม cost bucket, station wall time และ per-image metrics",
-  "บันทึก system error start/recover ด้วย timestamp จริง และสร้าง timing summary ที่แยก user elapsed, critical path, station active time, repair cycles และ bottleneck ก่อน token ledger",
+  "หมุน Thread แบบ transaction: สร้างและยืนยัน replacement/model ก่อน เปลี่ยน exact registry entry แล้วจึง archive ตัวเก่า; หากล้มเหลวให้คงตัวเก่าและบันทึก warning",
+  "สร้าง token ledger จาก exact execution window และ deduplicated turn IDs พร้อม cost bucket, station wall time และต้นทุนแยก Token/ImageGen ต่อ Prompt ที่สั่ง ต่อ ImageGen call และต่อภาพที่ส่งออก; ห้ามเรียก token-only ว่าต้นทุนเต็ม",
+  "บันทึก system error start/recover ด้วย timestamp จริง และสร้าง timing summary ที่แยก total wall from queue, Queue Wait, Execution Time, critical path, repair cycles และ bottleneck ก่อน token ledger",
   "ก่อน export ให้เรียก Brief lint และ run-group token rollup; งาน test ต้องรอ user_test_acceptance ก่อน cleanup"
 ]
 
 must_not = [
   "ห้ามทำงานแทน semantic station หรือเขียน output ของ station",
   "ห้าม poll, sleep, list/read station threads, ส่ง WAITING report ซ้ำ หรือสั่ง routine handoff ซ้ำ",
-  "ห้ามสร้าง/หมุน/archive Thread หรือแก้ registered thread_id เอง",
+  "ห้ามหมุน Thread กลางงาน และห้ามเปลี่ยน registry/archive ตัวเก่าก่อน replacement standby กับ model preflight ผ่าน",
   "ห้ามใช้ logo-placement LLM; use LOGO_SCRIPT",
   "ห้ามใช้ rm, rm -f, rm -rf, rmdir, trash, parent-directory delete หรือ glob delete สำหรับ cleanup/export manifests",
   "ห้าม scan/เดาชื่อ Prompt ตอนจบ, ย้าย Brief/Notes/evidence ไป Prompt ทำแล้ว หรือ FINAL_DONE ก่อน prompt_move_status สำเร็จ",

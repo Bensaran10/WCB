@@ -14,6 +14,8 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
+from wcb_repair_subset import active_prompts
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
@@ -61,6 +63,49 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def sha256_json(value: Any) -> str:
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def compact_language_translation_rubric(
+    config: dict[str, Any],
+) -> dict[str, Any] | None:
+    rubric = config.get("language_translation_qc_rubric")
+    if not isinstance(rubric, dict) or rubric.get("enabled") is not True:
+        return None
+    reference = rubric.get("source_reference", {})
+    return {
+        "enabled": True,
+        "mode": rubric.get("mode"),
+        "rubric_version": rubric.get("rubric_version"),
+        "source_reference_sha256": (
+            reference.get("sha256") if isinstance(reference, dict) else None
+        ),
+        "applies_when": rubric.get("applies_when", {}),
+        "total_max": rubric.get("total_max"),
+        "pass_score": rubric.get("pass_score"),
+        "score_enforcement": rubric.get("score_enforcement"),
+        "below_pass_score_recommended_status": rubric.get(
+            "below_pass_score_recommended_status"
+        ),
+        "hard_gates_affect_status": rubric.get("hard_gates_affect_status"),
+        "dimensions": rubric.get("dimensions", {}),
+        "hard_gates": rubric.get("hard_gates", []),
+        "required_fact_fields": rubric.get("required_fact_fields", []),
+        "status_mapping": rubric.get("status_mapping", {}),
+        "routine_rule": (
+            "use this compact rubric; do not reread the source reference "
+            "during routine QC"
+        ),
+    }
 
 
 def relative(path: Path, workspace: Path) -> str:
@@ -200,6 +245,7 @@ def main() -> int:
     parser.add_argument("--logo-manifest")
     parser.add_argument("--ocr-json")
     parser.add_argument("--output")
+    parser.add_argument("--all-prompts", action="store_true")
     args = parser.parse_args()
 
     workspace = Path(args.workspace).resolve()
@@ -221,6 +267,17 @@ def main() -> int:
     required = contract.get("required_set", [])
     if required != card.get("required_set"):
         raise SystemExit("contract required_set mismatch")
+    if args.all_prompts:
+        processing_set, repair_subset = list(required), None
+    else:
+        processing_set, repair_subset = active_prompts(card, workspace)
+    prompt_level_blocked: list[str] = []
+    prompt_level_partial = repair_subset is not None
+    repair_subset_sha = (
+        str(repair_subset["subset_sha256"])
+        if repair_subset is not None
+        else None
+    )
 
     image_dir = (
         Path(args.image_dir).resolve()
@@ -230,7 +287,6 @@ def main() -> int:
     expected_image_dir = (workspace / "jobs/Logo Placer/output" / job_id).resolve()
     if image_dir != expected_image_dir:
         raise SystemExit(f"image-dir must be exact job path: {expected_image_dir}")
-
     production_path = (
         Path(args.production_manifest).resolve()
         if args.production_manifest
@@ -249,6 +305,16 @@ def main() -> int:
     production = require_manifest(production_path, job_id, workflow_version, "Agent02")
     resize = require_manifest(resize_path, job_id, workflow_version, "RESIZE_SCRIPT")
     logo = require_manifest(logo_path, job_id, workflow_version, "LOGO_SCRIPT")
+    if repair_subset is not None:
+        for label, manifest in (
+            ("production", production),
+            ("resize", resize),
+            ("logo", logo),
+        ):
+            if manifest.get("repair_subset_sha256") != repair_subset_sha:
+                raise SystemExit(
+                    f"{label} manifest repair subset checksum mismatch"
+                )
     production_rows = rows_by_prompt(production)
     accounting_rows = production.get("generation_accounting", {})
     if not isinstance(accounting_rows, dict):
@@ -283,7 +349,7 @@ def main() -> int:
     warnings: list[str] = []
     safe_zone_suspects: list[str] = []
 
-    for prompt in required:
+    for prompt in processing_set:
         filename = contract["items"][prompt]["locked_filename"]
         image_path = image_dir / filename
         if not image_path.is_file():
@@ -326,6 +392,9 @@ def main() -> int:
         accounting_row = accounting_rows.get(prompt, {})
         if not isinstance(accounting_row, dict):
             raise SystemExit(f"{prompt}: generation accounting row missing")
+        producer_warnings = accounting_row.get("producer_warnings", [])
+        if not isinstance(producer_warnings, list):
+            raise SystemExit(f"{prompt}: producer_warnings must be a list")
         resize_row = resize_rows.get(prompt, {})
         logo_row = logo_rows.get(prompt, {})
         required_hashes = {
@@ -349,6 +418,12 @@ def main() -> int:
             "style_sha256": contract["style_sha256"],
             "asset_set_sha256": item["asset_set_sha256"],
             "reference_set_sha256": item.get("reference_set_sha256"),
+            "reference_contract_sha256": item.get(
+                "reference_contract_sha256"
+            ),
+            "broker_asset_sha256": item.get("broker_identity", {}).get(
+                "asset_sha256"
+            ),
             "producer_sha256": required_hashes["producer_sha256"],
             "resized_sha256": required_hashes["resized_sha256"],
             "logo_asset_sha256": contract["logo_asset_sha256"],
@@ -370,9 +445,21 @@ def main() -> int:
             "reference_role": item.get("reference_role"),
             "reference_quality_target": item.get("reference_quality_target"),
             "reference_status": item.get("reference_status"),
+            "reference_safe_zone_compatibility": item.get(
+                "reference_safe_zone_compatibility"
+            ),
+            "reference_composition_adjustment": item.get(
+                "reference_composition_adjustment"
+            ),
+            "reference_contract": item.get("reference_contract"),
+            "reference_contract_sha256": item.get(
+                "reference_contract_sha256"
+            ),
+            "broker_identity": item.get("broker_identity"),
             "imagegen_exact_source_instruction": item.get(
                 "imagegen_exact_source_instruction"
             ),
+            "producer_warnings": producer_warnings,
             "pii": item["pii"],
             "text_crop": relative(crop_path, workspace),
             "text_crop_bbox": list(text_bbox),
@@ -403,12 +490,31 @@ def main() -> int:
         "status": "PASS",
         "created_at": now_iso(),
         "required_set": required,
+        "processing_set": processing_set,
+        "done": processing_set,
+        "blocked": prompt_level_blocked,
+        "prompt_level_partial": prompt_level_partial,
+        "run_mode": (
+            "DELTA_RUN" if repair_subset is not None else "NORMAL_RUN"
+        ),
+        "repair_subset_sha256": repair_subset_sha,
+        "repair_round_by_prompt": (
+            {
+                prompt: repair_subset["items"][prompt]["repair_round"]
+                for prompt in processing_set
+            }
+            if repair_subset is not None
+            else {}
+        ),
         "authority": {
             "safe_zone": "WARNING_ONLY",
             "ocr": "WARNING_ONLY",
             "language": "Agent06",
             "final_visual": "Agent04",
         },
+        "language_translation_qc_rubric": compact_language_translation_rubric(
+            config
+        ),
         "contact_sheet": relative(contact_sheet_path, workspace),
         "warnings": warnings,
         "safe_zone_triage": {
@@ -423,11 +529,87 @@ def main() -> int:
         },
         "items": packet_items,
     }
+    per_prompt_packets: dict[str, dict[str, str]] = {}
+    packet_dir = report_dir / "review-qc-packets"
+    agent06_input = (
+        workspace
+        / config.get("station_input_roots", {}).get(
+            "Agent06",
+            "jobs/Language QC/input",
+        )
+        / job_id
+        / "prompts"
+    )
+    agent04_input = (
+        workspace
+        / config.get("station_input_roots", {}).get(
+            "Agent04",
+            "jobs/QC/input",
+        )
+        / job_id
+        / "prompts"
+    )
+    for prompt in processing_set:
+        prompt_packet = {
+            "schema_version": 1,
+            "workflow_version": workflow_version,
+            "job_id": job_id,
+            "job_type": card["job_type"],
+            "status": "PASS",
+            "created_at": packet["created_at"],
+            "prompt": prompt,
+            "processing_set": [prompt],
+            "run_mode": packet["run_mode"],
+            "repair_subset_sha256": repair_subset_sha,
+            "repair_round": packet["repair_round_by_prompt"].get(prompt, 0),
+            "authority": packet["authority"],
+            "language_translation_qc_rubric": packet[
+                "language_translation_qc_rubric"
+            ],
+            "warnings": [
+                warning
+                for warning in warnings
+                if warning.startswith(f"{prompt}:")
+            ],
+            "safe_zone_triage": {
+                "status": (
+                    "REVIEW_REQUIRED"
+                    if prompt in safe_zone_suspects
+                    else "NOT_REQUIRED"
+                ),
+                "automatic_fail": False,
+                "authority": "Agent04",
+                "suspect_prompts": (
+                    [prompt] if prompt in safe_zone_suspects else []
+                ),
+            },
+            "item": packet_items[prompt],
+        }
+        prompt_packet["packet_sha256"] = sha256_json(prompt_packet)
+        canonical_prompt_packet = packet_dir / f"{prompt}.json"
+        staged_prompt_packet = (
+            agent06_input / prompt / "review-qc-packet.json"
+        )
+        staged_agent04_packet = (
+            agent04_input / prompt / "review-qc-packet.json"
+        )
+        atomic_json(canonical_prompt_packet, prompt_packet)
+        atomic_json(staged_prompt_packet, prompt_packet)
+        atomic_json(staged_agent04_packet, prompt_packet)
+        per_prompt_packets[prompt] = {
+            "canonical": relative(canonical_prompt_packet, workspace),
+            "agent06_staged": relative(staged_prompt_packet, workspace),
+            "agent04_staged": relative(staged_agent04_packet, workspace),
+            "packet_sha256": prompt_packet["packet_sha256"],
+        }
+    packet["per_prompt_packets"] = per_prompt_packets
+    packet["packet_scope"] = "CONTROLLER_INVENTORY_ONLY"
     atomic_json(output_path, packet)
     print(json.dumps({
         "status": "PASS",
         "job_id": job_id,
         "packet": relative(output_path, workspace),
+        "per_prompt_packets": per_prompt_packets,
         "contact_sheet": relative(contact_sheet_path, workspace),
         "warning_count": len(warnings),
     }, ensure_ascii=False, separators=(",", ":")))
