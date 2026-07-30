@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +18,10 @@ REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from wcb_news_batch_queue import SourcePackage, initialize_job, validate_compatible
+from wcb_repair_subset import build_active_subset, remove_stale_prompt_pngs
+from wcb_session_token_ledger import unit_costs as ledger_unit_costs
+from wcb_build_review_contract import validated_reference_contract
+from wcb_station_queue import recover_timeout, reserve_next, wake_timeout
 
 JOB_ID = "test_review_job"
 WORKFLOW = "2026.test.1"
@@ -52,6 +57,21 @@ SAFE_ZONE_FORBIDDEN_ARTIFACTS = [
     "label",
     "other_visible_boundary",
 ]
+REFERENCE_INSTRUCTION = (
+    "Use every attached review Reference as the strict visual composition target. "
+    "Preserve its image count, layout proportions, spatial hierarchy, information "
+    "density, background treatment, and overall polish unless the Reference "
+    "Contract explicitly allows a change. Adapt only the current Brief facts, "
+    "approved text, supplied evidence, broker identity, and Safe Zone. Do not "
+    "replace the Reference structure with a generic WCB layout."
+)
+BROKER_INSTRUCTION = (
+    "Use the attached broker logo exactly as supplied and make the broker identity "
+    "clearly recognizable at normal full-frame viewing size. Preserve the logo "
+    "shape, text, colors, and proportions. Do not redraw, stylize, substitute, or "
+    "invent it. Keep it outside the website-logo Safe Zone and do not let the WCB "
+    "website logo overpower it."
+)
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -137,13 +157,30 @@ class ReviewFixture:
                     "ภาพประกอบ 2 รูป": 2,
                     "ภาพประกอบ 3 รูป": 3,
                 },
-                "reference_role": "style_layout_composition_quality_only",
+                "reference_role": "style_count_quality_only",
                 "quality_target": (
                     "generated image must match or exceed reference quality"
                 ),
+                "imagegen_reference_instruction": REFERENCE_INSTRUCTION,
+                "reference_contract_fields": [
+                    "image_count",
+                    "visual_hierarchy",
+                    "palette",
+                    "background",
+                    "spacing_density",
+                    "text_zones",
+                    "broker_identity_region",
+                    "safe_zone_adaptation",
+                    "must_match",
+                    "allowed_adaptations",
+                ],
+                "layout_regions_required": False,
             },
             "asset_fidelity_policy": {
                 "imagegen_exact_source_instruction": FIDELITY_INSTRUCTION,
+            },
+            "broker_identity_policy": {
+                "imagegen_instruction": BROKER_INSTRUCTION,
             },
             "logo_safe_zone_policy": {
                 "exact_generation_instruction": LOGO_SAFE_ZONE_INSTRUCTION,
@@ -164,6 +201,12 @@ class ReviewFixture:
                 lane: {"thread_id": f"thread-{lane}"}
                 for lane in ("Agent02A", "Agent02B", "Agent02C")
             },
+            "station_input_roots": {
+                "Agent02": "jobs/Image Producer/input",
+            },
+            "repair_delta_brief_policy": {
+                "defect_specific_required_for_agent02_delta": True,
+            },
             "logo": {
                 "asset": "assets/Brand Logo/Logo WCB.png",
                 "families": {
@@ -179,6 +222,9 @@ class ReviewFixture:
                     "brief_sha256",
                     "style_sha256",
                     "asset_set_sha256",
+                    "reference_set_sha256",
+                    "reference_contract_sha256",
+                    "broker_asset_sha256",
                     "producer_sha256",
                     "resized_sha256",
                     "logo_asset_sha256",
@@ -209,6 +255,10 @@ class ReviewFixture:
             "reference_role_by_prompt": {},
             "reference_quality_target_by_prompt": {},
             "reference_status_by_prompt": {},
+            "reference_safe_zone_compatibility_by_prompt": {},
+            "reference_composition_adjustment_by_prompt": {},
+            "reference_contract_by_prompt": {},
+            "broker_identity_by_prompt": {},
             "visible_text_by_prompt": {},
             "on_image_language_by_prompt": {},
             "cover_alt_by_prompt": {},
@@ -228,7 +278,9 @@ class ReviewFixture:
             prompt_file.write_text(
                 (
                     f"prompt {prompt}\n\n{FIDELITY_INSTRUCTION}\n\n"
-                    f"{LOGO_SAFE_ZONE_INSTRUCTION}\n"
+                    f"{LOGO_SAFE_ZONE_INSTRUCTION}\n\n"
+                    f"{REFERENCE_INSTRUCTION}\n\n"
+                    f"{BROKER_INSTRUCTION}\n"
                 ),
                 encoding="utf-8",
             )
@@ -241,13 +293,46 @@ class ReviewFixture:
                 str(self.reference_asset.relative_to(root))
             ]
             maps["reference_capacity_by_prompt"][prompt] = 1
-            maps["reference_role_by_prompt"][prompt] = (
-                "style_layout_composition_quality_only"
-            )
+            maps["reference_role_by_prompt"][prompt] = "style_count_quality_only"
             maps["reference_quality_target_by_prompt"][prompt] = (
                 "generated image must match or exceed reference quality"
             )
             maps["reference_status_by_prompt"][prompt] = "SELECTED"
+            maps["reference_safe_zone_compatibility_by_prompt"][
+                prompt
+            ] = "COMPATIBLE"
+            maps["reference_composition_adjustment_by_prompt"][
+                prompt
+            ] = ""
+            maps["reference_contract_by_prompt"][prompt] = {
+                "image_count": 1,
+                "layout_regions": [{
+                    "role": "evidence",
+                    "x": 0.08,
+                    "y": 0.2,
+                    "width": 0.5,
+                    "height": 0.65,
+                }],
+                "visual_hierarchy": [
+                    "broker identity",
+                    "headline",
+                    "evidence",
+                ],
+                "palette": "match scoped Reference",
+                "background": "match scoped Reference",
+                "spacing_density": "match scoped Reference",
+                "text_zones": "headline above evidence",
+                "broker_identity_region": "prominent upper-left region",
+                "safe_zone_adaptation": "keep top-right exclusion clear",
+                "must_match": ["layout", "hierarchy", "image count"],
+                "allowed_adaptations": ["current Brief facts"],
+            }
+            maps["broker_identity_by_prompt"][prompt] = {
+                "broker_name": "Test Broker",
+                "asset_path": str(asset_file.relative_to(root)),
+                "placement": "prominent upper-left region",
+                "minimum_prominence": "clearly recognizable at full-frame size",
+            }
             maps["visible_text_by_prompt"][prompt] = [f"TEXT {prompt}"]
             maps["on_image_language_by_prompt"][prompt] = "English"
             maps["cover_alt_by_prompt"][prompt] = (
@@ -329,6 +414,15 @@ class ReviewFixture:
                     reference["sha256"]
                     for reference in contract["items"][prompt]["references"]
                 ],
+                "attached_broker_logo_sha256": (
+                    contract["items"][prompt]["broker_identity"][
+                        "asset_sha256"
+                    ]
+                ),
+                "reference_contract_sha256": (
+                    contract["items"][prompt]["reference_contract_sha256"]
+                ),
+                "attached_rejected_image_sha256": None,
                 "output_file": f"{prompt}.png",
             }
         accounting_path = self.root / "accounting.json"
@@ -420,9 +514,55 @@ class ReviewFixture:
                 raise AssertionError("final WebP filename missing from QC packet")
             if not packet["items"][prompt]["source_references"]:
                 raise AssertionError("reference metadata missing from QC packet")
+            if not packet["items"][prompt]["reference_contract_sha256"]:
+                raise AssertionError("reference contract missing from QC packet")
+            if not packet["items"][prompt]["broker_identity"]["asset_sha256"]:
+                raise AssertionError("broker identity missing from QC packet")
 
 
 class ReviewEfficiencyTests(unittest.TestCase):
+    def test_controller_collects_one_prompt_for_streaming_postprocess(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=2)
+            fixture.config["prompt_flow"] = {
+                "normal_run_producer_collect": "PER_PROMPT",
+                "postprocess_station": "POSTPROCESS_SCRIPT",
+            }
+            write_json(fixture.config_path, fixture.config)
+            fixture.prepare_and_collect()
+            accounting = json.loads(
+                (fixture.root / "accounting.json").read_text(encoding="utf-8")
+            )["generation_accounting"]
+            prompt_accounting = fixture.root / "prompt1-accounting.json"
+            write_json(prompt_accounting, {
+                "generation_accounting": {"Prompt1": accounting["Prompt1"]}
+            })
+            streamed = run_script(
+                "wcb_review_controller.py",
+                "collect",
+                "--job-card",
+                str(fixture.card_path),
+                "--contract",
+                str(fixture.contract_path),
+                "--generation-accounting",
+                str(prompt_accounting),
+                "--prompts",
+                "Prompt1",
+                "--workspace",
+                str(fixture.root),
+                "--config",
+                str(fixture.config_path),
+            )
+            payload = json.loads(streamed.stdout)
+            self.assertEqual(payload["done"], ["Prompt1"])
+            self.assertEqual(payload["next_station"], "POSTPROCESS_SCRIPT")
+            self.assertEqual(
+                payload["postprocess_dispatches"][0]["prompt"], "Prompt1"
+            )
+            self.assertTrue(
+                (fixture.root / payload["production_manifest"]).is_file()
+            )
+
     def test_contract_balances_and_controller_isolates_lane_packets(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             fixture = ReviewFixture(Path(directory))
@@ -546,6 +686,242 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 result.stderr,
             )
 
+    def test_reference_safe_zone_adjustment_must_be_in_prompt(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            adjustment = (
+                "Move every card, phone, badge, and focal object below the "
+                "top-right generation exclusion."
+            )
+            fixture.manifest[
+                "reference_safe_zone_compatibility_by_prompt"
+            ]["Prompt1"] = "ADJUST_REQUIRED"
+            fixture.manifest[
+                "reference_composition_adjustment_by_prompt"
+            ]["Prompt1"] = adjustment
+            write_json(fixture.manifest_path, fixture.manifest)
+            blocked = fixture.build_contract(expected=1)
+            self.assertIn(
+                "prompt missing Reference Safe Zone adjustment",
+                blocked.stderr,
+            )
+
+            prompt_path = (
+                fixture.root
+                / fixture.manifest["prompt_paths_by_prompt"]["Prompt1"]
+            )
+            prompt_path.write_text(
+                prompt_path.read_text(encoding="utf-8")
+                + f"\n{adjustment}\n",
+                encoding="utf-8",
+            )
+            accepted = fixture.build_contract()
+            self.assertEqual(json.loads(accepted.stdout)["status"], "PASS")
+            contract = json.loads(
+                fixture.contract_path.read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                contract["items"]["Prompt1"][
+                    "reference_safe_zone_compatibility"
+                ],
+                "ADJUST_REQUIRED",
+            )
+
+    def test_contract_requires_reference_contract_and_broker_asset(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            del fixture.manifest["reference_contract_by_prompt"]
+            write_json(fixture.manifest_path, fixture.manifest)
+            missing_contract = fixture.build_contract(expected=1)
+            self.assertIn(
+                "manifest missing object: reference_contract_by_prompt",
+                missing_contract.stderr,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            fixture.manifest["broker_identity_by_prompt"]["Prompt1"][
+                "asset_path"
+            ] = str(fixture.reference_asset.relative_to(fixture.root))
+            write_json(fixture.manifest_path, fixture.manifest)
+            missing_broker_asset = fixture.build_contract(expected=1)
+            self.assertIn(
+                "broker logo asset must be in asset_paths_by_prompt",
+                missing_broker_asset.stderr,
+            )
+
+    def test_reference_page_system_and_evidence_frame_fit_are_hard_bound(self) -> None:
+        required_fields = [
+            "image_count",
+            "visual_hierarchy",
+            "palette",
+            "background",
+            "spacing_density",
+            "text_zones",
+            "broker_identity_region",
+            "safe_zone_adaptation",
+            "must_match",
+            "forbidden_style_drift",
+            "reference_visual_audit",
+            "reference_page_system",
+            "reference_nontransferable_content",
+            "evidence_frame_fit",
+            "allowed_adaptations",
+        ]
+        config = {
+            "review_reference_policy": {
+                "reference_contract_fields": required_fields,
+                "layout_regions_required": False,
+            },
+        }
+        reference_sha = "1" * 64
+        evidence_sha = "2" * 64
+        broker_sha = "3" * 64
+        contract = {
+            "image_count": 1,
+            "visual_hierarchy": ["headline", "evidence", "caption"],
+            "palette": "Reference-controlled palette",
+            "background": "Reference-controlled background",
+            "spacing_density": "Reference-controlled spacing",
+            "text_zones": "Reference-controlled text hierarchy",
+            "broker_identity_region": "upper-left",
+            "safe_zone_adaptation": "top-right remains background only",
+            "must_match": ["Layout", "Mood & Tone", "color"],
+            "forbidden_style_drift": ["generic replacement layout"],
+            "reference_visual_audit": {
+                "inspected_by": "Agent01",
+                "reference_sha256s": [reference_sha],
+                "layout_summary": "Reference macro layout inspected",
+                "card_treatment": "Reference card style inspected",
+                "typography_hierarchy": "Reference hierarchy inspected",
+                "palette_background": "Reference Mood & Tone inspected",
+                "template_fidelity_decision": "PASS",
+            },
+            "reference_page_system": {
+                "inspected_by": "Agent01",
+                "controls_page_visuals_only": True,
+                "style_summary": "match Reference style and image count",
+                "mood_tone": "match Reference",
+                "top_band": "match Reference",
+                "bottom_band": "match Reference",
+                "background": "match Reference",
+                "palette": "match Reference",
+                "border_card_treatment": "match Reference",
+                "typography_hierarchy": "match Reference",
+                "spacing_composition": "match Reference",
+                "evidence_image_count": "one evidence image",
+            },
+            "reference_nontransferable_content": [
+                "sample media",
+                "placeholder illustration",
+                "scenic or synthetic filler",
+            ],
+            "evidence_frame_fit": {
+                "inspected_by": "Agent01",
+                "evidence_present": True,
+                "fit_authority": "SOURCE_EVIDENCE_ASPECT_RATIO",
+                "fit_mode": (
+                    "FRAME_HUGS_SOURCE_ASPECT_RATIO_NO_CROP_NO_DISTORTION"
+                ),
+                "source_asset_sha256s": [evidence_sha],
+                "frame_adaptation_instruction": (
+                    "Use the Reference evidence region as a placement envelope "
+                    "and fit a fresh frame to the source evidence ratio."
+                ),
+                "reference_placeholder_reuse_forbidden": True,
+                "synthetic_fill_inside_evidence_frame_forbidden": True,
+            },
+            "allowed_adaptations": ["current evidence"],
+        }
+        reference_rows = [{"sha256": reference_sha}]
+        asset_rows = [
+            {
+                "path": "evidence.png",
+                "sha256": evidence_sha,
+                "width": 480,
+                "height": 960,
+                "aspect_ratio": 0.5,
+            },
+            {
+                "path": "broker.png",
+                "sha256": broker_sha,
+                "width": 100,
+                "height": 100,
+                "aspect_ratio": 1.0,
+            },
+        ]
+
+        normalized = validated_reference_contract(
+            contract,
+            "Prompt1",
+            1,
+            config,
+            reference_rows,
+            asset_rows,
+            {broker_sha},
+        )
+        self.assertEqual(
+            normalized["evidence_frame_fit"]["evidence_assets"],
+            [asset_rows[0]],
+        )
+
+        wrong_fit = copy.deepcopy(contract)
+        wrong_fit["evidence_frame_fit"]["fit_mode"] = "CONTAIN_IN_REFERENCE_CARD"
+        with self.assertRaisesRegex(ValueError, "source-fitted uncropped frame"):
+            validated_reference_contract(
+                wrong_fit,
+                "Prompt1",
+                1,
+                config,
+                reference_rows,
+                asset_rows,
+                {broker_sha},
+            )
+
+        placeholder_allowed = copy.deepcopy(contract)
+        placeholder_allowed["evidence_frame_fit"][
+            "reference_placeholder_reuse_forbidden"
+        ] = False
+        with self.assertRaisesRegex(ValueError, "forbid Reference placeholder reuse"):
+            validated_reference_contract(
+                placeholder_allowed,
+                "Prompt1",
+                1,
+                config,
+                reference_rows,
+                asset_rows,
+                {broker_sha},
+            )
+
+    def test_generation_safe_zone_structure_is_checksum_bound(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = ReviewFixture(Path(directory), prompts=1)
+            generation_exclusion = {
+                "coordinate_mode": "normalized_plus_planning_fallback",
+                "normalized_region": {
+                    "right_fraction": 0.25,
+                    "top_fraction": 0.2,
+                },
+                "planning_canvas": [1024, 576],
+                "planning_fallback": {"x_min": 760, "y_max": 110},
+                "forbid_all_objects": True,
+            }
+            fixture.config["logo_safe_zone_policy"][
+                "generation_exclusion"
+            ] = generation_exclusion
+            write_json(fixture.config_path, fixture.config)
+            blocked = fixture.build_contract(expected=1)
+            self.assertIn(
+                "logo Safe Zone generation exclusion mismatch",
+                blocked.stderr,
+            )
+            fixture.manifest["logo_safe_zone_by_prompt"]["Prompt1"][
+                "generation_exclusion"
+            ] = generation_exclusion
+            write_json(fixture.manifest_path, fixture.manifest)
+            accepted = fixture.build_contract()
+            self.assertEqual(json.loads(accepted.stdout)["status"], "PASS")
+
     def test_webp_export_requires_checksum_bound_agent04_safe_zone_pass(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -561,9 +937,22 @@ class ReviewEfficiencyTests(unittest.TestCase):
             qc_output.mkdir(parents=True)
             source = qc_output / "Prompt1.png"
             Image.new("RGB", (1024, 576), (20, 39, 31)).save(source)
+            extra_source = qc_output / "Prompt2.png"
+            Image.new("RGB", (1024, 576), (90, 80, 70)).save(extra_source)
             digest = sha256(source)
             final_name = "approved-final.webp"
             required_safe_status = "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER"
+            reference_sha = "a" * 64
+            reference_contract_sha = "c" * 64
+            broker_sha = "b" * 64
+            rubric_dimensions = {
+                "reference_fidelity": {"max": 3, "minimum": 2.4},
+                "asset_evidence_fidelity": {"max": 2, "minimum": 1.5},
+                "text_readability": {"max": 1.5, "minimum": 1},
+                "broker_prominence": {"max": 1, "minimum": 0.8},
+                "visual_craft": {"max": 1.5, "minimum": 1},
+                "safe_zone_technical": {"max": 1, "minimum": 1},
+            }
             config = {
                 "workflow_version": WORKFLOW,
                 "station_result_paths": {
@@ -578,7 +967,7 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "final_output": {
                     "pre_export_guard_path": (
                         "jobs/Project Manager/Report ประจำวัน/{job_id}/"
-                        "webp-export-guard.json"
+                        "webp-export-permits/{export_batch_id}.json"
                     ),
                     "agent04_export_gate": {
                         "allowed_result_statuses": [
@@ -593,6 +982,35 @@ class ReviewEfficiencyTests(unittest.TestCase):
                     },
                 },
                 "partial_stop_delivery": {"enabled": True},
+                "review_pre_qc": {
+                    "agent04_staged_packet_path": (
+                        "jobs/QC/input/{job_id}/prompts/{prompt}/"
+                        "review-qc-packet.json"
+                    ),
+                },
+                "review_qc_rubric": {
+                    "enabled": True,
+                    "job_types": ["review", "article_image"],
+                    "total_max": 10,
+                    "pass_score": 8.5,
+                    "dimensions": rubric_dimensions,
+                    "required_fact_fields": [
+                        "score",
+                        "score_breakdown",
+                        "score_notes",
+                        "reference_comparison",
+                        "broker_identity_check",
+                    ],
+                    "reference_comparison_fields": [
+                        "reference_sha256s",
+                        "reference_contract_sha256",
+                        "matched",
+                        "deviations",
+                    ],
+                    "broker_pass_status": (
+                        "PASS_PROMINENT_AND_ACCURATE"
+                    ),
+                },
             }
             write_json(config_path, config)
             write_json(
@@ -603,6 +1021,32 @@ class ReviewEfficiencyTests(unittest.TestCase):
                     "workflow_version": WORKFLOW,
                     "required_set": ["Prompt1"],
                     "state": {"status": "WAITING_MCP_WEBP_EXPORT"},
+                },
+            )
+            qc_packet = (
+                root
+                / "jobs/QC/input"
+                / JOB_ID
+                / "prompts/Prompt1/review-qc-packet.json"
+            )
+            write_json(
+                qc_packet,
+                {
+                    "workflow_version": WORKFLOW,
+                    "job_id": JOB_ID,
+                    "prompt": "Prompt1",
+                    "item": {
+                        "image_sha256": digest,
+                        "source_references": [{
+                            "sha256": reference_sha,
+                        }],
+                        "reference_contract_sha256": (
+                            reference_contract_sha
+                        ),
+                        "broker_identity": {
+                            "asset_sha256": broker_sha,
+                        },
+                    },
                 },
             )
 
@@ -646,6 +1090,32 @@ class ReviewEfficiencyTests(unittest.TestCase):
                         "image_sha256": digest,
                         "decision": "PASS",
                         "critical_defects": [],
+                        "score": 9,
+                        "score_breakdown": {
+                            "reference_fidelity": 2.5,
+                            "asset_evidence_fidelity": 2,
+                            "text_readability": 1.5,
+                            "broker_prominence": 1,
+                            "visual_craft": 1,
+                            "safe_zone_technical": 1,
+                        },
+                        "score_notes": {
+                            name: f"{name} passes"
+                            for name in rubric_dimensions
+                        },
+                        "reference_comparison": {
+                            "reference_sha256s": [reference_sha],
+                            "reference_contract_sha256": (
+                                reference_contract_sha
+                            ),
+                            "matched": ["layout", "hierarchy"],
+                            "deviations": [],
+                        },
+                        "broker_identity_check": {
+                            "status": "PASS_PROMINENT_AND_ACCURATE",
+                            "asset_sha256": broker_sha,
+                            "score": 1,
+                        },
                         "logo_safe_zone_visual_check": safe_check,
                     }],
                 },
@@ -709,6 +1179,35 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 ],
                 required_safe_status,
             )
+            low_reference = json.loads(
+                facts_path.read_text(encoding="utf-8")
+            )
+            low_reference["images"][0]["score_breakdown"][
+                "reference_fidelity"
+            ] = 2.3
+            low_reference["images"][0]["score"] = 8.8
+            write_json(facts_path, low_reference)
+            rubric_blocked = run_script(
+                "wcb_webp_export_guard.py",
+                "--job-card",
+                str(job_card),
+                "--input-dir",
+                str(qc_output),
+                "--workspace",
+                str(root),
+                "--config",
+                str(config_path),
+                expected=1,
+            )
+            self.assertIn(
+                "reference_fidelity score 2.3 is outside PASS range",
+                rubric_blocked.stderr,
+            )
+            low_reference["images"][0]["score_breakdown"][
+                "reference_fidelity"
+            ] = 2.5
+            low_reference["images"][0]["score"] = 9
+            write_json(facts_path, low_reference)
 
             final_dir = root / "output"
             export_manifest = root / "export-manifest.json"
@@ -731,6 +1230,14 @@ class ReviewEfficiencyTests(unittest.TestCase):
             )
             self.assertEqual(json.loads(exported.stdout)["status"], "PASS")
             self.assertTrue((final_dir / final_name).is_file())
+            self.assertFalse((final_dir / "Prompt2.webp").exists())
+            exported_card = json.loads(job_card.read_text(encoding="utf-8"))
+            self.assertEqual(
+                exported_card["state"]["facts"]["prompt_delivery"]["items"][
+                    "Prompt1"
+                ]["status"],
+                "EXPORTED",
+            )
 
             Image.new("RGB", (1024, 576), (255, 0, 0)).save(source)
             changed = run_script(
@@ -799,7 +1306,6 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "blocked": [],
             })
             write_json(result_path, result)
-            partial_guard_path = guard_path
             partial = run_script(
                 "wcb_webp_export_guard.py",
                 "--job-card",
@@ -815,6 +1321,9 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 json.loads(partial.stdout)["status"],
                 "WEBP_EXPORT_GUARD_PASS",
             )
+            partial_guard_path = (
+                root / json.loads(partial.stdout)["guard"]
+            )
             self.assertEqual(
                 json.loads(partial_guard_path.read_text(encoding="utf-8"))[
                     "agent04_result_status"
@@ -822,12 +1331,50 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
             )
 
+            snapshot_root = (
+                job_card.parent / "station-results" / "Agent04"
+            )
+            snapshot_root.mkdir(parents=True, exist_ok=True)
+            snapshot_result = snapshot_root / f"{sha256(result_path)}.json"
+            snapshot_manifest = snapshot_result.with_suffix(".manifest.json")
+            snapshot_facts = snapshot_result.with_suffix(".facts.json")
+            snapshot_result.write_bytes(result_path.read_bytes())
+            snapshot_manifest.write_bytes(manifest_path.read_bytes())
+            snapshot_facts.write_bytes(facts_path.read_bytes())
+            snapshot_card = json.loads(job_card.read_text(encoding="utf-8"))
+            snapshot_card.setdefault("state", {}).setdefault(
+                "facts", {}
+            )["prompt_delivery"] = {
+                "latest_export_result_snapshot": str(snapshot_result),
+                "manifest_snapshot": str(snapshot_manifest),
+                "manifest_sha256": sha256(snapshot_manifest),
+                "facts_snapshot": str(snapshot_facts),
+                "facts_sha256": sha256(snapshot_facts),
+            }
+            write_json(job_card, snapshot_card)
             result["status"] = "LANGUAGE_PASS"
             write_json(result_path, result)
+            immutable_pass = run_script(
+                "wcb_webp_export_guard.py",
+                "--job-card",
+                str(job_card),
+                "--input-dir",
+                str(qc_output),
+                "--workspace",
+                str(root),
+                "--config",
+                str(config_path),
+            )
+            self.assertEqual(
+                json.loads(immutable_pass.stdout)["status"],
+                "WEBP_EXPORT_GUARD_PASS",
+            )
             language_only = run_script(
                 "wcb_webp_export_guard.py",
                 "--job-card",
                 str(job_card),
+                "--agent04-result",
+                str(result_path),
                 "--input-dir",
                 str(qc_output),
                 "--workspace",
@@ -894,6 +1441,9 @@ class ReviewEfficiencyTests(unittest.TestCase):
             )
             decisions = []
             for generation_round, character in ((0, "a"), (1, "b"), (2, "c")):
+                rejected_image = root / f"round-{generation_round}.png"
+                rejected_image.write_bytes(character.encode("ascii"))
+                rejected_sha = sha256(rejected_image)
                 result = run_script(
                     "wcb_repair_quota.py",
                     "fail",
@@ -904,7 +1454,11 @@ class ReviewEfficiencyTests(unittest.TestCase):
                     "--generation-round",
                     str(generation_round),
                     "--image-sha256",
-                    character * 64,
+                    rejected_sha,
+                    "--image-path",
+                    str(rejected_image),
+                    "--workspace",
+                    str(root),
                     "--config",
                     str(config_path),
                 )
@@ -916,6 +1470,28 @@ class ReviewEfficiencyTests(unittest.TestCase):
             self.assertEqual(decisions[0]["next_repair_round"], 1)
             self.assertEqual(decisions[1]["next_repair_round"], 2)
             self.assertFalse(decisions[1]["token_or_call_budget_considered"])
+            stopped_card = json.loads(card_path.read_text(encoding="utf-8"))
+            stopped_delivery = stopped_card["state"]["facts"]["prompt_delivery"]
+            self.assertEqual(
+                stopped_delivery["items"]["Prompt1"]["status"],
+                "STOP_BRIEF_REQUIRED",
+            )
+            self.assertEqual(stopped_delivery["repair_pending_prompts"], [])
+            self.assertEqual(stopped_delivery["stopped_prompts"], ["Prompt1"])
+            blocked_delta = run_script(
+                "wcb_delta_run_packager.py",
+                "--job-card", str(card_path),
+                "--affected", "Prompt1",
+                "--target-station", "Agent02",
+                "--source-result", str(root / "unused-result.json"),
+                "--workspace", str(root),
+                "--config", str(config_path),
+                expected=1,
+            )
+            self.assertIn(
+                "does not authorize DELTA_RUN",
+                blocked_delta.stderr,
+            )
             duplicate = run_script(
                 "wcb_repair_quota.py",
                 "fail",
@@ -926,7 +1502,11 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "--generation-round",
                 "1",
                 "--image-sha256",
-                "b" * 64,
+                sha256(root / "round-1.png"),
+                "--image-path",
+                str(root / "round-1.png"),
+                "--workspace",
+                str(root),
                 "--config",
                 str(config_path),
             )
@@ -945,6 +1525,8 @@ class ReviewEfficiencyTests(unittest.TestCase):
                     "state": {"facts": {}},
                 },
             )
+            skipped_image = root / "round-2.png"
+            skipped_image.write_bytes(b"d")
             skipped = run_script(
                 "wcb_repair_quota.py",
                 "fail",
@@ -955,23 +1537,69 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "--generation-round",
                 "2",
                 "--image-sha256",
-                "d" * 64,
+                sha256(skipped_image),
+                "--image-path",
+                str(skipped_image),
+                "--workspace",
+                str(root),
                 "--config",
                 str(config_path),
                 expected=1,
             )
             self.assertIn("was not authorized", skipped.stderr)
 
-    def test_delta_packager_requires_recorded_authorized_round(self) -> None:
+    def test_delta_packager_sets_active_subset_independent_of_done(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            fixture = ReviewFixture(Path(directory), prompts=1)
+            fixture = ReviewFixture(Path(directory), prompts=2)
             fixture.config["station_input_roots"] = {
                 "Agent02": "jobs/Image Producer/input"
             }
             fixture.config["quality"] = {"max_regenerate_rounds": 2}
             write_json(fixture.config_path, fixture.config)
+            card = json.loads(fixture.card_path.read_text(encoding="utf-8"))
+            card["state"] = {
+                "done": ["Prompt2"],
+                "facts": {},
+            }
+            write_json(fixture.card_path, card)
             source_result = fixture.root / "latest-result.json"
-            write_json(source_result, {"status": "FIX_TEXT"})
+            write_json(
+                source_result,
+                {
+                    "status": "REGENERATE",
+                    "repair_rows": [
+                        {
+                            "prompt": "Prompt1",
+                            "delta_brief": (
+                                "Fix only the visible text defect in the rejected "
+                                "Prompt1 image. Replace the incorrect headline with "
+                                "the approved headline and preserve broker logo, "
+                                "evidence frame, Safe Zone, and all passed styling."
+                            ),
+                            "critical_defects": [
+                                {
+                                    "code": "VISIBLE_TEXT_MISMATCH",
+                                    "bbox": [80, 120, 760, 210],
+                                    "actual": "wrong headline",
+                                    "expected": "approved headline",
+                                }
+                            ],
+                            "rejected_image_path": "rejected-Prompt1.png",
+                            "image_sha256": "0" * 64,
+                            "preserve_passed_elements": [
+                                "broker logo",
+                                "evidence frame",
+                                "Safe Zone",
+                                "all passed styling",
+                            ],
+                            "repair_scope": (
+                                "Replace only the rejected headline inside the "
+                                "declared bbox."
+                            ),
+                        }
+                    ],
+                },
+            )
             blocked = run_script(
                 "wcb_delta_run_packager.py",
                 "--job-card",
@@ -992,6 +1620,12 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "repair quota entry is missing",
                 blocked.stderr,
             )
+            rejected_image = fixture.root / "rejected-Prompt1.png"
+            rejected_image.write_bytes(b"rejected Prompt1")
+            rejected_sha = sha256(rejected_image)
+            source_payload = json.loads(source_result.read_text(encoding="utf-8"))
+            source_payload["repair_rows"][0]["image_sha256"] = rejected_sha
+            write_json(source_result, source_payload)
             run_script(
                 "wcb_repair_quota.py",
                 "fail",
@@ -1002,7 +1636,11 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "--generation-round",
                 "0",
                 "--image-sha256",
-                "a" * 64,
+                rejected_sha,
+                "--image-path",
+                str(rejected_image),
+                "--workspace",
+                str(fixture.root),
                 "--config",
                 str(fixture.config_path),
             )
@@ -1030,6 +1668,500 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 manifest["authorized_repair_round_by_prompt"],
                 {"Prompt1": 1},
             )
+            self.assertEqual(manifest["active_prompt_subset"], ["Prompt1"])
+            self.assertEqual(
+                manifest["items"]["Prompt1"],
+                {
+                    "repair_round": 1,
+                    "rejected_image_path": "rejected-Prompt1.png",
+                    "rejected_image_sha256": rejected_sha,
+                },
+            )
+            card = json.loads(fixture.card_path.read_text(encoding="utf-8"))
+            self.assertEqual(card["state"]["done"], ["Prompt2"])
+            subset = card["state"]["active_prompt_subset"]
+            self.assertEqual(subset["prompts"], ["Prompt1"])
+            self.assertEqual(
+                subset["subset_sha256"],
+                manifest["active_prompt_subset_sha256"],
+            )
+
+            fixture.build_contract()
+            run_script(
+                "wcb_review_controller.py",
+                "prepare",
+                "--job-card",
+                str(fixture.card_path),
+                "--contract",
+                str(fixture.contract_path),
+                "--workspace",
+                str(fixture.root),
+                "--config",
+                str(fixture.config_path),
+            )
+            controller = json.loads(
+                (
+                    fixture.root
+                    / "jobs/Image Producer/Report"
+                    / JOB_ID
+                    / "review-controller-manifest.json"
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(controller["processing_set"], ["Prompt1"])
+            self.assertEqual(
+                controller["repair_subset_sha256"],
+                subset["subset_sha256"],
+            )
+            contract = json.loads(
+                fixture.contract_path.read_text(encoding="utf-8")
+            )
+            repair_lane = contract["owner_by_prompt"]["Prompt1"]
+            repair_packet_path = (
+                fixture.root
+                / "jobs/Image Producer/input"
+                / JOB_ID
+                / "repairs"
+                / subset["subset_sha256"]
+                / "lanes"
+                / repair_lane
+                / "lane-packet.json"
+            )
+            repair_packet = json.loads(
+                repair_packet_path.read_text(encoding="utf-8")
+            )
+            repair_item = repair_packet["items"]["Prompt1"]
+            self.assertEqual(
+                repair_item["repair_input"]["sha256"],
+                rejected_sha,
+            )
+            self.assertIn(
+                "Fix only the visible text defect",
+                repair_item["repair_input"]["repair_brief"],
+            )
+            self.assertEqual(
+                repair_item["repair_input"]["defects"][0]["code"],
+                "VISIBLE_TEXT_MISMATCH",
+            )
+            self.assertEqual(
+                repair_item["imagegen_contract"][
+                    "required_attached_rejected_image_sha256"
+                ],
+                rejected_sha,
+            )
+            self.assertIn(
+                "approved headline",
+                repair_item["imagegen_contract"]["defect_specific_repair_brief"],
+            )
+
+            output_dir = (
+                fixture.root / "jobs/Image Producer/output" / JOB_ID
+            )
+            output_dir.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (1024, 576), (30, 40, 50)).save(
+                output_dir / "Prompt1.png"
+            )
+            item = contract["items"]["Prompt1"]
+            accounting = {
+                "generation_accounting": {
+                    "Prompt1": {
+                        "owner_lane": contract["owner_by_prompt"]["Prompt1"],
+                        "imagegen_calls": 1,
+                        "returned_images": 1,
+                        "preview_created": False,
+                        "alternate_created": False,
+                        "multi_candidate_canvas": False,
+                        "single_full_frame": True,
+                        "generation_tool": "imagegen",
+                        "other_composition_tools_used": False,
+                        "attached_asset_sha256s": [
+                            row["sha256"] for row in item["assets"]
+                        ],
+                        "attached_reference_sha256s": [
+                            row["sha256"] for row in item["references"]
+                        ],
+                        "attached_broker_logo_sha256": item[
+                            "broker_identity"
+                        ]["asset_sha256"],
+                        "reference_contract_sha256": item[
+                            "reference_contract_sha256"
+                        ],
+                        "attached_rejected_image_sha256": rejected_sha,
+                        "output_file": "Prompt1.png",
+                        "run_mode": "DELTA_RUN",
+                        "repair_round": 1,
+                    }
+                }
+            }
+            accounting_path = fixture.root / "delta-accounting.json"
+            write_json(accounting_path, accounting)
+            rejected = run_script(
+                "wcb_review_controller.py",
+                "collect",
+                "--job-card",
+                str(fixture.card_path),
+                "--contract",
+                str(fixture.contract_path),
+                "--generation-accounting",
+                str(accounting_path),
+                "--workspace",
+                str(fixture.root),
+                "--config",
+                str(fixture.config_path),
+                expected=1,
+            )
+            self.assertIn(
+                "repair_subset_sha256 mismatch",
+                rejected.stderr,
+            )
+            accounting["generation_accounting"]["Prompt1"][
+                "repair_subset_sha256"
+            ] = subset["subset_sha256"]
+            write_json(accounting_path, accounting)
+            accepted = run_script(
+                "wcb_review_controller.py",
+                "collect",
+                "--job-card",
+                str(fixture.card_path),
+                "--contract",
+                str(fixture.contract_path),
+                "--generation-accounting",
+                str(accounting_path),
+                "--workspace",
+                str(fixture.root),
+                "--config",
+                str(fixture.config_path),
+            )
+            self.assertEqual(json.loads(accepted.stdout)["status"], "PASS")
+            production = json.loads(
+                (
+                    fixture.root
+                    / "jobs/Image Producer/Report"
+                    / JOB_ID
+                    / "production-manifest.json"
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(production["processing_set"], ["Prompt1"])
+            self.assertEqual(
+                production["repair_subset_sha256"],
+                subset["subset_sha256"],
+            )
+
+    def test_delta_packager_blocks_agent02_without_defect_specific_brief(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = ReviewFixture(Path(tmp))
+            fixture.build_contract()
+            source_result = fixture.root / "latest-result.json"
+            write_json(source_result, {"status": "REGENERATE", "repair_rows": []})
+            rejected_image = fixture.root / "rejected-Prompt1.png"
+            rejected_image.write_bytes(b"rejected Prompt1")
+            rejected_sha = sha256(rejected_image)
+            card = json.loads(fixture.card_path.read_text(encoding="utf-8"))
+            card.setdefault("state", {})["done"] = ["Prompt2"]
+            card["state"].setdefault("facts", {})["repair_quota_by_prompt"] = {
+                "Prompt1": {
+                    "repair_rounds_authorized": [1],
+                    "latest_decision": {
+                        "status": "DELTA_RUN_ALLOWED",
+                        "next_repair_round": 1,
+                    },
+                    "failures": [
+                        {
+                            "generation_round": 0,
+                            "image_path": str(
+                                rejected_image.relative_to(fixture.root)
+                            ),
+                            "image_sha256": rejected_sha,
+                        }
+                    ],
+                }
+            }
+            write_json(fixture.card_path, card)
+
+            result = run_script(
+                "wcb_delta_run_packager.py",
+                "--job-card",
+                str(fixture.card_path),
+                "--affected",
+                "Prompt1",
+                "--target-station",
+                "Agent02",
+                "--source-result",
+                str(source_result),
+                "--workspace",
+                str(fixture.root),
+                "--config",
+                str(fixture.config_path),
+                expected=1,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(
+                "DEFECT_SPECIFIC_REPAIR_BRIEF_REQUIRED",
+                result.stderr,
+            )
+
+            valid_base = {
+                "prompt": "Prompt1",
+                "delta_brief": (
+                    "Replace only the wrong headline inside the declared bbox."
+                ),
+                "defects": [{
+                    "code": "VISIBLE_TEXT_MISMATCH",
+                    "bbox": [80, 120, 760, 210],
+                    "actual": "wrong headline",
+                    "expected": "approved headline",
+                }],
+                "rejected_image_path": str(
+                    rejected_image.relative_to(fixture.root)
+                ),
+                "rejected_image_sha256": rejected_sha,
+                "preserve_passed_elements": [
+                    "broker logo",
+                    "evidence frame",
+                    "Safe Zone",
+                ],
+                "repair_scope": "Replace only the headline in the bbox.",
+            }
+            invalid_rows = [
+                ({**valid_base, "delta_brief": "fix it"}, "generic"),
+                (
+                    {
+                        **valid_base,
+                        "defects": [{
+                            "code": "VISIBLE_TEXT_MISMATCH",
+                            "actual": "wrong headline",
+                            "expected": "approved headline",
+                        }],
+                    },
+                    "bbox/area",
+                ),
+                (
+                    {**valid_base, "preserve_passed_elements": []},
+                    "preserve_passed_elements",
+                ),
+            ]
+            for invalid_row, expected_message in invalid_rows:
+                with self.subTest(expected_message=expected_message):
+                    write_json(
+                        source_result,
+                        {
+                            "status": "REGENERATE",
+                            "repair_rows": [invalid_row],
+                        },
+                    )
+                    invalid = run_script(
+                        "wcb_delta_run_packager.py",
+                        "--job-card",
+                        str(fixture.card_path),
+                        "--affected",
+                        "Prompt1",
+                        "--target-station",
+                        "Agent02",
+                        "--source-result",
+                        str(source_result),
+                        "--workspace",
+                        str(fixture.root),
+                        "--config",
+                        str(fixture.config_path),
+                        expected=1,
+                    )
+                    self.assertIn(
+                        "DEFECT_SPECIFIC_REPAIR_BRIEF_REQUIRED",
+                        invalid.stderr,
+                    )
+                    self.assertIn(expected_message, invalid.stderr)
+
+    def test_repair_transaction_completion_rejects_mixed_subset(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            card_path = (
+                root
+                / "jobs/Project Manager/Report ประจำวัน"
+                / JOB_ID
+                / "job-card.json"
+            )
+            delta_path = (
+                root
+                / "jobs/Image Producer/input"
+                / JOB_ID
+                / "delta-run-manifest.json"
+            )
+            rejected_image = root / "rejected-Prompt1.png"
+            rejected_image.write_bytes(b"rejected")
+            items = {
+                "Prompt1": {
+                    "repair_round": 1,
+                    "rejected_image_path": str(
+                        rejected_image.relative_to(root)
+                    ),
+                    "rejected_image_sha256": sha256(rejected_image),
+                }
+            }
+            subset = build_active_subset(
+                JOB_ID,
+                WORKFLOW,
+                str(delta_path.relative_to(root)),
+                items,
+            )
+            write_json(
+                delta_path,
+                {
+                    "job_id": JOB_ID,
+                    "active_prompt_subset": ["Prompt1"],
+                    "active_prompt_subset_sha256": subset["subset_sha256"],
+                    "items": subset["items"],
+                },
+            )
+            transaction_path = (
+                root
+                / "jobs/Image Producer/Report"
+                / JOB_ID
+                / "repair-transactions"
+                / subset["subset_sha256"]
+                / "repair-transaction.json"
+            )
+            qc_path = transaction_path.parent / "review-qc-packet.json"
+            image_sha = "b" * 64
+            write_json(
+                qc_path,
+                {
+                    "items": {
+                        "Prompt1": {"image_sha256": image_sha}
+                    }
+                },
+            )
+            write_json(
+                transaction_path,
+                {
+                    "workflow_version": WORKFLOW,
+                    "job_id": JOB_ID,
+                    "status": "AWAITING_AGENT06",
+                    "active_prompt_subset": ["Prompt1"],
+                    "repair_subset_sha256": subset["subset_sha256"],
+                    "steps": {
+                        "REVIEW_QC_PACKET": {"packet": str(qc_path)}
+                    },
+                },
+            )
+            write_json(
+                card_path,
+                {
+                    "job_id": JOB_ID,
+                    "workflow_version": WORKFLOW,
+                    "required_set": ["Prompt1"],
+                    "state": {
+                        "active_prompt_subset": subset,
+                        "facts": {
+                            "repair_transaction_path": str(
+                                transaction_path
+                            )
+                        },
+                    },
+                },
+            )
+            agent06 = root / "agent06.json"
+            agent04 = root / "agent04.json"
+            common = {
+                "job_id": JOB_ID,
+                "workflow_version": WORKFLOW,
+                "repair_subset_sha256": subset["subset_sha256"],
+                "images": [{
+                    "prompt": "Prompt1",
+                    "image_sha256": image_sha,
+                }],
+            }
+            write_json(agent06, common)
+            write_json(
+                agent04,
+                {
+                    **common,
+                    "repair_subset_sha256": "c" * 64,
+                },
+            )
+            blocked = run_script(
+                "wcb_repair_transaction.py",
+                "--job-card",
+                str(card_path),
+                "--agent06-facts",
+                str(agent06),
+                "--agent04-facts",
+                str(agent04),
+                "--workspace",
+                str(root),
+                expected=1,
+            )
+            self.assertIn(
+                "Agent04 repair transaction identity mismatch",
+                blocked.stderr,
+            )
+            write_json(agent04, common)
+            accepted = run_script(
+                "wcb_repair_transaction.py",
+                "--job-card",
+                str(card_path),
+                "--agent06-facts",
+                str(agent06),
+                "--agent04-facts",
+                str(agent04),
+                "--workspace",
+                str(root),
+            )
+            self.assertEqual(json.loads(accepted.stdout)["status"], "PASS")
+            completed = json.loads(
+                transaction_path.read_text(encoding="utf-8")
+            )
+            self.assertEqual(completed["status"], "QC_TERMINAL")
+            write_json(
+                agent06,
+                {
+                    **common,
+                    "images": [{
+                        "prompt": "Prompt1",
+                        "image_sha256": image_sha,
+                        "status": "FIX_TEXT",
+                    }],
+                },
+            )
+            language_repair = run_script(
+                "wcb_repair_transaction.py",
+                "--job-card",
+                str(card_path),
+                "--agent06-facts",
+                str(agent06),
+                "--workspace",
+                str(root),
+            )
+            self.assertEqual(
+                json.loads(language_repair.stdout)["status"],
+                "PASS",
+            )
+            completed = json.loads(
+                transaction_path.read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                completed["steps"]["Agent04"]["status"],
+                "SKIPPED_NO_LANGUAGE_PASS",
+            )
+
+    def test_repair_staging_removes_only_prompt_pngs_outside_subset(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            staging = Path(directory)
+            for name in (
+                "Prompt1.png",
+                "Prompt2.png",
+                "candidate-old.png",
+                "notes.json",
+            ):
+                (staging / name).write_bytes(b"test")
+            removed = remove_stale_prompt_pngs(staging, {"Prompt1"})
+            self.assertEqual(
+                [path.name for path in removed],
+                ["Prompt2.png"],
+            )
+            self.assertTrue((staging / "Prompt1.png").is_file())
+            self.assertTrue((staging / "candidate-old.png").is_file())
+            self.assertTrue((staging / "notes.json").is_file())
 
     def test_qc_packet_and_delta_dependency_modes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1042,6 +2174,54 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 self.assertTrue(crop.is_file())
                 self.assertEqual(item["safe_zone_crop_sha256"], sha256(crop))
                 self.assertEqual(item["generation_round"], 0)
+                prompt_packet_path = (
+                    fixture.root
+                    / previous["per_prompt_packets"][prompt]["canonical"]
+                )
+                prompt_packet = json.loads(
+                    prompt_packet_path.read_text(encoding="utf-8")
+                )
+                self.assertEqual(prompt_packet["prompt"], prompt)
+                self.assertEqual(prompt_packet["processing_set"], [prompt])
+                self.assertEqual(set(prompt_packet), {
+                    "schema_version",
+                    "workflow_version",
+                    "job_id",
+                    "job_type",
+                    "status",
+                    "created_at",
+                    "prompt",
+                    "processing_set",
+                    "run_mode",
+                    "repair_subset_sha256",
+                    "repair_round",
+                    "authority",
+                    "language_translation_qc_rubric",
+                    "warnings",
+                    "safe_zone_triage",
+                    "item",
+                    "packet_sha256",
+                })
+                staged = (
+                    fixture.root
+                    / previous["per_prompt_packets"][prompt][
+                        "agent06_staged"
+                    ]
+                )
+                self.assertEqual(
+                    staged.read_bytes(),
+                    prompt_packet_path.read_bytes(),
+                )
+                staged_agent04 = (
+                    fixture.root
+                    / previous["per_prompt_packets"][prompt][
+                        "agent04_staged"
+                    ]
+                )
+                self.assertEqual(
+                    staged_agent04.read_bytes(),
+                    prompt_packet_path.read_bytes(),
+                )
             current = copy.deepcopy(previous)
             current["items"]["Prompt2"]["dependencies"]["producer_sha256"] = "changed"
             current_path = fixture.root / "current-qc-packet.json"
@@ -1548,8 +2728,10 @@ class ReviewEfficiencyTests(unittest.TestCase):
         self.assertTrue(policy["rule_sync_preferred_when_safe"])
         self.assertEqual(
             policy["thread_rotation"],
-            "conditional_on_health_major_change_or_user_command",
+            "automatic_on_health_threshold_when_idle",
         )
+        self.assertTrue(policy["thread_rotation_auto_allowed"])
+        self.assertTrue(policy["thread_rotation_requires_idle_confirmation"])
         self.assertIn("context_over_threshold", policy["thread_rotation_required_change_classes"])
         self.assertIn("role_ownership_change", policy["thread_rotation_required_change_classes"])
         self.assertTrue(hygiene["archive_replaced_thread_after_new_standby"])
@@ -1564,6 +2746,73 @@ class ReviewEfficiencyTests(unittest.TestCase):
         )
         self.assertTrue({"+", ";", ":", "·", "-", "–", "—"}.issubset(separators))
         self.assertIn("names/codes", config["ai_slop_policy"]["separator_scope"])
+
+    def test_review_imagegen_reference_qc_policy_is_enforced(self) -> None:
+        config = json.loads(
+            (REPO / "config/wcb_factory.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            config["asset_fidelity_policy"]["generation_tool"],
+            "imagegen",
+        )
+        self.assertFalse(
+            config["asset_fidelity_policy"][
+                "other_composition_tools_allowed"
+            ]
+        )
+        reference = config["review_reference_policy"]
+        self.assertEqual(reference["reference_role"], "style_count_quality_only")
+        self.assertFalse(reference["layout_regions_required"])
+        self.assertNotIn("layout_regions", reference["reference_contract_fields"])
+        self.assertIn(
+            "style_summary",
+            reference["reference_page_system_fields"],
+        )
+        self.assertIn(
+            "evidence_image_count",
+            reference["reference_page_system_fields"],
+        )
+        self.assertIn(
+            "Do not copy the Reference evidence frame geometry",
+            reference["imagegen_reference_instruction"],
+        )
+        self.assertIn(
+            "reference evidence frame geometry copied",
+            config["asset_fidelity_policy"]["blocked_transforms"],
+        )
+        self.assertTrue(reference["attachment_required_every_imagegen_call"])
+        self.assertTrue(reference["attachment_required_on_repair"])
+        self.assertTrue(reference["reference_contract_required"])
+        self.assertTrue(config["broker_identity_policy"]["asset_required"])
+        self.assertEqual(
+            config["review_efficiency"]["producer_dispatch_mode"],
+            "parallel_single_wave",
+        )
+        self.assertIn(
+            "items.{prompt}.rejected_image_path",
+            config["repair_transaction"]["authority_fields"],
+        )
+        self.assertEqual(
+            config["latency_diagnostics"]["review_target_minutes"],
+            45,
+        )
+        rubric = config["review_qc_rubric"]
+        self.assertEqual(rubric["pass_score"], 8.5)
+        self.assertEqual(
+            rubric["dimensions"]["reference_fidelity"]["minimum"],
+            2.4,
+        )
+        self.assertEqual(
+            rubric["dimensions"]["broker_prominence"]["minimum"],
+            0.8,
+        )
+        self.assertTrue(
+            config["token_ledger"]["separate_token_and_image_generation_cost"]
+        )
+        self.assertEqual(
+            config["handoff_policy"]["routine_coordination_owner"],
+            "DETERMINISTIC_DISPATCH_ENVELOPE",
+        )
 
     def test_timing_records_repair_system_error_and_critical_path(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1621,7 +2870,18 @@ class ReviewEfficiencyTests(unittest.TestCase):
             events = [
                 {
                     "at": "2026-07-01T00:00:00Z",
-                    "event": "JOB_INITIALIZED",
+                    "event": "JOB_QUEUED",
+                    "station": "Agent06",
+                },
+                {
+                    "at": "2026-07-01T00:00:30Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent06",
+                },
+                {
+                    "at": "2026-07-01T00:02:00Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent06",
                 },
                 {
                     "at": "2026-07-01T00:05:00Z",
@@ -1630,10 +2890,30 @@ class ReviewEfficiencyTests(unittest.TestCase):
                     "status": "FIX_TEXT",
                 },
                 {
+                    "at": "2026-07-01T00:05:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent02",
+                },
+                {
+                    "at": "2026-07-01T00:05:30Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent02",
+                },
+                {
                     "at": "2026-07-01T00:08:00Z",
                     "event": "STATION_RESULT",
                     "station": "Agent02",
                     "status": "PASS_READY",
+                },
+                {
+                    "at": "2026-07-01T00:08:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "RESIZE_SCRIPT",
+                },
+                {
+                    "at": "2026-07-01T00:08:02Z",
+                    "event": "STATION_STARTED",
+                    "station": "RESIZE_SCRIPT",
                 },
                 {
                     "at": "2026-07-01T00:08:10Z",
@@ -1642,16 +2922,46 @@ class ReviewEfficiencyTests(unittest.TestCase):
                     "status": "PASS_READY",
                 },
                 {
+                    "at": "2026-07-01T00:08:10Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "LOGO_SCRIPT",
+                },
+                {
+                    "at": "2026-07-01T00:08:12Z",
+                    "event": "STATION_STARTED",
+                    "station": "LOGO_SCRIPT",
+                },
+                {
                     "at": "2026-07-01T00:08:20Z",
                     "event": "STATION_RESULT",
                     "station": "LOGO_SCRIPT",
                     "status": "PASS_READY",
                 },
                 {
+                    "at": "2026-07-01T00:08:20Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent06",
+                },
+                {
+                    "at": "2026-07-01T00:08:30Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent06",
+                },
+                {
                     "at": "2026-07-01T00:10:00Z",
                     "event": "STATION_RESULT",
                     "station": "Agent06",
                     "status": "LANGUAGE_PASS",
+                },
+                {
+                    "at": "2026-07-01T00:10:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent04",
+                },
+                {
+                    "at": "2026-07-01T00:10:30Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent04",
                 },
                 {
                     "at": "2026-07-01T00:15:00Z",
@@ -1682,6 +2992,14 @@ class ReviewEfficiencyTests(unittest.TestCase):
             )
             timing = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(timing["elapsed_seconds"], 900)
+            self.assertEqual(timing["timing_mode"], "LIFECYCLE_EVENTS")
+            self.assertEqual(timing["queue_wait_seconds"], 194)
+            self.assertEqual(timing["execution_time_seconds"], 706)
+            self.assertEqual(timing["production_elapsed_seconds"], 780)
+            self.assertEqual(
+                timing["soft_budget"]["elapsed_basis"],
+                "execution_time",
+            )
             self.assertEqual(len(timing["repair_cycles"]), 1)
             self.assertEqual(
                 timing["repair_cycles"][0]["trigger_station"],
@@ -1706,6 +3024,14 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 ],
                 1,
             )
+            self.assertEqual(
+                recorded_card["state"]["facts"]["queue_wait_seconds"],
+                194,
+            )
+            self.assertEqual(
+                recorded_card["state"]["facts"]["execution_time_seconds"],
+                706,
+            )
             warning_codes = {
                 row["code"]
                 for row in timing["soft_budget"]["violations"]
@@ -1719,6 +3045,735 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 },
             )
 
+    def test_job_timing_does_not_guess_incomplete_lifecycle_durations(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            card_path = root / "job-card.json"
+            audit_path = root / "audit-events.ndjson"
+            output = root / "timing-summary.json"
+            write_json(
+                card_path,
+                {
+                    "job_id": JOB_ID,
+                    "job_type": "review",
+                    "workflow_version": WORKFLOW,
+                    "state": {"facts": {}},
+                },
+            )
+            events = [
+                {
+                    "at": "2026-07-01T00:00:00Z",
+                    "event": "JOB_QUEUED",
+                    "station": "Agent01",
+                },
+                {
+                    "at": "2026-07-01T00:00:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent01",
+                },
+                {
+                    "at": "2026-07-01T00:01:00Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent01",
+                },
+                {
+                    "at": "2026-07-01T00:02:00Z",
+                    "event": "STATION_RESULT",
+                    "station": "Agent01",
+                    "status": "PASS",
+                },
+                {
+                    "at": "2026-07-01T00:02:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "RESIZE_SCRIPT",
+                },
+                {
+                    "at": "2026-07-01T00:02:10Z",
+                    "event": "STATION_RESULT",
+                    "station": "RESIZE_SCRIPT",
+                    "status": "PASS_READY",
+                },
+                {
+                    "at": "2026-07-01T00:02:20Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent06",
+                },
+                {
+                    "at": "2026-07-01T00:02:30Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent06",
+                },
+                {
+                    "at": "2026-07-01T00:02:40Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "MCP_WEBP_EXPORT",
+                },
+            ]
+            with audit_path.open("w", encoding="utf-8") as handle:
+                for event in events:
+                    handle.write(json.dumps(event) + "\n")
+            run_script(
+                "wcb_job_timing.py",
+                "--job-card",
+                str(card_path),
+                "--audit-events",
+                str(audit_path),
+                "--after",
+                "2026-07-01T00:00:00Z",
+                "--before",
+                "2026-07-01T00:05:00Z",
+                "--output",
+                str(output),
+            )
+            timing = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(timing["queue_wait_seconds"], 70)
+            self.assertEqual(timing["execution_time_seconds"], 60)
+            self.assertEqual(
+                timing["lifecycle"]["unclassified_elapsed_seconds"],
+                170,
+            )
+            rows = {
+                row["station"]: row
+                for row in timing["lifecycle"]["occurrences"]
+            }
+            self.assertIsNone(rows["RESIZE_SCRIPT"]["queue_wait_seconds"])
+            self.assertEqual(
+                rows["RESIZE_SCRIPT"]["deterministic_elapsed_seconds"],
+                10,
+            )
+            self.assertIsNone(rows["Agent06"]["execution_seconds"])
+            self.assertIsNone(rows["MCP_WEBP_EXPORT"]["queue_wait_seconds"])
+            self.assertNotIn("LIFECYCLE_INTERVALS_OVERLAP", timing["warnings"])
+
+    def test_job_timing_counts_prompt_level_partial_repair_cycles(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            card_path = root / "job-card.json"
+            audit_path = root / "audit-events.ndjson"
+            output = root / "timing-summary.json"
+            write_json(
+                card_path,
+                {
+                    "job_id": JOB_ID,
+                    "job_type": "review",
+                    "workflow_version": WORKFLOW,
+                    "state": {
+                        "facts": {
+                            "repair_quota_by_prompt": {
+                                "Prompt1": {"repair_rounds_authorized": [1]}
+                            }
+                        }
+                    },
+                },
+            )
+            events = [
+                {
+                    "at": "2026-07-01T00:00:00Z",
+                    "event": "JOB_QUEUED",
+                    "station": "Agent04",
+                },
+                {
+                    "at": "2026-07-01T00:00:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent04",
+                },
+                {
+                    "at": "2026-07-01T00:00:10Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent04",
+                },
+                {
+                    "at": "2026-07-01T00:01:00Z",
+                    "event": "STATION_RESULT",
+                    "station": "Agent04",
+                    "status": "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                },
+                {
+                    "at": "2026-07-01T00:01:10Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent02",
+                },
+                {
+                    "at": "2026-07-01T00:02:00Z",
+                    "event": "STATION_RESULT",
+                    "station": "Agent02",
+                    "status": "PASS",
+                },
+                {
+                    "at": "2026-07-01T00:02:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent04",
+                },
+                {
+                    "at": "2026-07-01T00:02:10Z",
+                    "event": "STATION_STARTED",
+                    "station": "Agent04",
+                },
+                {
+                    "at": "2026-07-01T00:03:00Z",
+                    "event": "STATION_RESULT",
+                    "station": "Agent04",
+                    "status": "QC_PASS_READY_FOR_WEBP_EXPORT",
+                },
+            ]
+            with audit_path.open("w", encoding="utf-8") as handle:
+                for event in events:
+                    handle.write(json.dumps(event) + "\n")
+            run_script(
+                "wcb_job_timing.py",
+                "--job-card",
+                str(card_path),
+                "--audit-events",
+                str(audit_path),
+                "--after",
+                "2026-07-01T00:00:00Z",
+                "--before",
+                "2026-07-01T00:03:00Z",
+                "--output",
+                str(output),
+            )
+            timing = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(len(timing["repair_cycles"]), 1)
+            self.assertEqual(timing["repair_elapsed_seconds"], 120)
+            self.assertEqual(
+                timing["repair_cycles"][0]["source"],
+                "AGENT04_PARTIAL_TO_NEXT_RESULT_WITH_AGENT02_REPAIR",
+            )
+
+    def test_station_start_is_required_and_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            card_path = (
+                root
+                / "jobs/Project Manager/Report ประจำวัน"
+                / JOB_ID
+                / "job-card.json"
+            )
+            audit_path = card_path.parent / "audit-events.ndjson"
+            write_json(
+                card_path,
+                {
+                    "job_id": JOB_ID,
+                    "route_plan": ["Agent01", "Agent02"],
+                    "state": {"current_station": "Agent01"},
+                },
+            )
+            audit_path.parent.mkdir(parents=True, exist_ok=True)
+            audit_path.write_text(
+                json.dumps({
+                    "at": "2026-07-01T00:00:00Z",
+                    "event": "STATION_DISPATCHED",
+                    "station": "Agent01",
+                }) + "\n",
+                encoding="utf-8",
+            )
+            started = run_script(
+                "wcb_job_state.py",
+                "station-start",
+                "--job-card",
+                str(card_path),
+                "--station",
+                "Agent01",
+                "--at",
+                "2026-07-01T00:01:00Z",
+            )
+            self.assertEqual(json.loads(started.stdout)["status"], "PASS")
+            duplicate = run_script(
+                "wcb_job_state.py",
+                "station-start",
+                "--job-card",
+                str(card_path),
+                "--station",
+                "Agent01",
+                "--at",
+                "2026-07-01T00:02:00Z",
+            )
+            self.assertEqual(
+                json.loads(duplicate.stdout)["status"],
+                "ALREADY_STARTED",
+            )
+            events = [
+                json.loads(line)
+                for line in audit_path.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual(
+                sum(
+                    event["event"] == "STATION_STARTED"
+                    for event in events
+                ),
+                1,
+            )
+            invalid = run_script(
+                "wcb_job_state.py",
+                "station-start",
+                "--job-card",
+                str(card_path),
+                "--station",
+                "Agent01",
+                "--at",
+                "2026-07-01T00:03:00",
+                expected=1,
+            )
+            self.assertIn("must include a timezone", invalid.stderr)
+
+    def test_registered_station_queue_reserves_fifo_and_blocks_overlap(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = {
+                "registered_station_tasks": {
+                    "Agent01": {"thread_id": "thread-agent01"}
+                },
+                "station_result_paths": {
+                    "Agent01": (
+                        "jobs/Prompt checker/output/{job_id}/"
+                        "station-result.json"
+                    )
+                },
+            }
+            cards = []
+            for number in (1, 2):
+                job_id = f"queue_job_{number}"
+                card_path = (
+                    root
+                    / "jobs/Project Manager/Report ประจำวัน"
+                    / job_id
+                    / "job-card.json"
+                )
+                write_json(card_path, {
+                    "job_id": job_id,
+                    "route_plan": ["Agent01"],
+                    "state": {
+                        "status": "READY",
+                        "current_station": "Agent01",
+                        "latest_result": None,
+                    },
+                })
+                audit_path = card_path.with_name("audit-events.ndjson")
+                audit_path.write_text(
+                    json.dumps({
+                        "at": f"2026-07-01T00:00:0{number}Z",
+                        "event": "STATION_DISPATCHED",
+                        "station": "Agent01",
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+                cards.append(card_path)
+
+            first = reserve_next(
+                workspace=root,
+                config=config,
+                station="Agent01",
+            )
+            self.assertEqual(first["status"], "RESERVED")
+            self.assertEqual(first["dispatch"]["job_id"], "queue_job_1")
+            busy = reserve_next(
+                workspace=root,
+                config=config,
+                station="Agent01",
+            )
+            self.assertEqual(busy["status"], "BUSY")
+
+            blocked = run_script(
+                "wcb_job_state.py",
+                "station-start",
+                "--job-card",
+                str(cards[1]),
+                "--station",
+                "Agent01",
+                expected=1,
+            )
+            self.assertIn("station already has an active", blocked.stderr)
+            run_script(
+                "wcb_job_state.py",
+                "station-start",
+                "--job-card",
+                str(cards[0]),
+                "--station",
+                "Agent01",
+                "--wake-id",
+                str(first["dispatch"]["wake_id"]),
+            )
+            with cards[0].with_name("audit-events.ndjson").open(
+                "a", encoding="utf-8"
+            ) as handle:
+                handle.write(json.dumps({
+                    "at": "2026-07-01T00:01:00Z",
+                    "event": "STATION_RESULT",
+                    "station": "Agent01",
+                    "status": "PASS",
+                }) + "\n")
+            second = reserve_next(
+                workspace=root,
+                config=config,
+                station="Agent01",
+            )
+            self.assertEqual(second["status"], "RESERVED")
+            self.assertEqual(second["dispatch"]["job_id"], "queue_job_2")
+
+    def test_station_queue_timeout_requires_pm_verification_before_requeue(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = {
+                "station_queue": {"wake_ack_timeout_seconds": 300},
+                "registered_station_tasks": {
+                    "Agent01": {"thread_id": "thread-agent01"}
+                },
+                "station_result_paths": {
+                    "Agent01": "jobs/Prompt checker/output/{job_id}/station-result.json"
+                },
+            }
+            cards = []
+            for number in (1, 2):
+                card_path = (
+                    root
+                    / "jobs/Project Manager/Report ประจำวัน"
+                    / f"timeout_job_{number}"
+                    / "job-card.json"
+                )
+                write_json(card_path, {
+                    "job_id": f"timeout_job_{number}",
+                    "state": {
+                        "status": "READY",
+                        "current_station": "Agent01",
+                        "latest_result": None,
+                    },
+                })
+                card_path.with_name("audit-events.ndjson").write_text(
+                    json.dumps({
+                        "at": f"2026-07-01T00:00:0{number}Z",
+                        "event": "STATION_DISPATCHED",
+                        "station": "Agent01",
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+                cards.append(card_path)
+
+            first = reserve_next(
+                workspace=root,
+                config=config,
+                station="Agent01",
+            )
+            wake_event = json.loads(
+                cards[0].with_name("audit-events.ndjson")
+                .read_text(encoding="utf-8")
+                .splitlines()[-1]
+            )
+            wake_at = datetime.fromisoformat(
+                wake_event["at"].replace("Z", "+00:00")
+            )
+            timed_out_at = wake_at + timedelta(seconds=301)
+            busy = {
+                "mode": "WAKE_RESERVED",
+                "station": "Agent01",
+                "job_id": "timeout_job_1",
+                "card_path": str(cards[0]),
+                "wake_id": first["dispatch"]["wake_id"],
+                "wake_at": wake_at.isoformat().replace("+00:00", "Z"),
+            }
+            timeout = wake_timeout(busy, config, now=timed_out_at)
+            self.assertEqual(timeout["status"], "WAKE_ACK_TIMEOUT")
+            self.assertTrue(timeout["pm_verification_required"])
+            with self.assertRaisesRegex(ValueError, "PM verification"):
+                recover_timeout(
+                    workspace=root,
+                    config=config,
+                    station="Agent01",
+                    wake_id=first["dispatch"]["wake_id"],
+                    pm_verified=False,
+                    now=timed_out_at,
+                )
+            recovered = recover_timeout(
+                workspace=root,
+                config=config,
+                station="Agent01",
+                wake_id=first["dispatch"]["wake_id"],
+                pm_verified=True,
+                now=timed_out_at,
+            )
+            self.assertEqual(recovered["status"], "REQUEUED")
+            self.assertEqual(
+                recovered["next_reservation"]["dispatch"]["job_id"],
+                "timeout_job_1",
+            )
+            self.assertNotEqual(
+                recovered["next_reservation"]["dispatch"]["wake_id"],
+                first["dispatch"]["wake_id"],
+            )
+
+    def test_station_queue_prefers_production_over_repair_when_enabled(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = {
+                "station_queue": {
+                    "queue_lanes": {
+                        "PRODUCTION": {"repair": False},
+                        "REPAIR": {"repair": True},
+                    },
+                },
+                "registered_station_tasks": {
+                    "Agent01": {"thread_id": "thread-agent01"},
+                },
+                "station_result_paths": {
+                    "Agent01": "jobs/Prompt checker/output/{job_id}/station-result.json",
+                },
+            }
+            for job_id, repair, timestamp in (
+                ("repair_first", True, "2026-07-01T00:00:01Z"),
+                ("production_second", False, "2026-07-01T00:00:02Z"),
+            ):
+                card_path = (
+                    root
+                    / "jobs/Project Manager/Report ประจำวัน"
+                    / job_id
+                    / "job-card.json"
+                )
+                state = {
+                    "status": "READY",
+                    "current_station": "Agent01",
+                    "latest_result": None,
+                }
+                if repair:
+                    state["active_prompt_subset"] = {"prompts": ["Prompt1"]}
+                write_json(card_path, {"job_id": job_id, "state": state})
+                card_path.with_name("audit-events.ndjson").write_text(
+                    json.dumps({
+                        "at": timestamp,
+                        "event": "STATION_DISPATCHED",
+                        "station": "Agent01",
+                    }) + "\n",
+                    encoding="utf-8",
+                )
+
+            reserved = reserve_next(
+                workspace=root,
+                config=config,
+                station="Agent01",
+            )
+            self.assertEqual(
+                reserved["dispatch"]["job_id"],
+                "production_second",
+            )
+
+    def test_agent04_commit_automatically_exports_with_immutable_permit(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            job_id = "automatic_export_job"
+            report = (
+                root / "jobs/Project Manager/Report ประจำวัน" / job_id
+            )
+            card_path = report / "job-card.json"
+            config_path = root / "config.json"
+            qc_output = root / "jobs/QC/output" / job_id
+            qc_report = root / "jobs/QC/Report" / job_id
+            source = qc_output / "Prompt1.png"
+            source.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (1024, 576), (20, 39, 31)).save(source)
+            digest = sha256(source)
+            final_dir = root / "output/20260730/auto" / job_id
+            write_json(card_path, {
+                "schema_version": 1,
+                "workflow_version": WORKFLOW,
+                "job_id": job_id,
+                "job_type": "review",
+                "required_set": ["Prompt1", "Prompt2"],
+                "route_plan": ["Agent04", "MCP_WEBP_EXPORT", "PM_FINAL"],
+                "state": {
+                    "status": "WAITING_AGENT_04_OUTPUT",
+                    "current_station": "Agent04",
+                    "done": [],
+                    "missing": [],
+                    "blocked": [],
+                    "facts": {
+                        "locked_final_output_dir": str(final_dir),
+                    },
+                },
+            })
+            config = {
+                "workflow_version": WORKFLOW,
+                "workflow_activation": {
+                    "status": "ACTIVE",
+                    "active_rule_updates": [
+                        "PROMPT_LEVEL_QC_PARTIAL_DELIVERY_2026_07_28",
+                    ],
+                },
+                "registered_station_tasks": {},
+                "station_result_paths": {
+                    "Agent04": "jobs/QC/Report/{job_id}/station-result.json",
+                    "MCP_WEBP_EXPORT": (
+                        "jobs/Project Manager/Report ประจำวัน/{job_id}/"
+                        "mcp-webp-export-result.json"
+                    ),
+                },
+                "logo_safe_zone_policy": {
+                    "required_visual_status": (
+                        "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER"
+                    ),
+                    "forbidden_visible_artifacts": (
+                        SAFE_ZONE_FORBIDDEN_ARTIFACTS
+                    ),
+                },
+                "final_output": {
+                    "locked_dir_fact": "locked_final_output_dir",
+                    "pre_export_guard_path": (
+                        "jobs/Project Manager/Report ประจำวัน/{job_id}/"
+                        "webp-export-permits/{export_batch_id}.json"
+                    ),
+                    "agent04_export_gate": {
+                        "allowed_result_statuses": [
+                            "QC_PASS_READY_FOR_WEBP_EXPORT",
+                            "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                        ],
+                        "required_next_station": "MCP_WEBP_EXPORT",
+                        "approved_png_dir": "jobs/QC/output/{job_id}",
+                        "required_safe_zone_visual_status": (
+                            "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER"
+                        ),
+                    },
+                },
+                "automatic_prompt_export": {
+                    "trigger_statuses": [
+                        "QC_PASS_READY_FOR_WEBP_EXPORT",
+                        "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                    ],
+                    "manifest_path": (
+                        "jobs/Project Manager/Report ประจำวัน/{job_id}/"
+                        "webp-export-manifests/{export_batch_id}.json"
+                    ),
+                    "fallback_output_dir": "output/{yyyymmdd}/auto/{job_id}",
+                },
+                "partial_stop_delivery": {"enabled": True},
+                "review_qc_rubric": {"enabled": False},
+            }
+            write_json(config_path, config)
+            facts_path = qc_report / "visual-qc-fact-sheet.json"
+            manifest_path = qc_report / "qc-pass-manifest.json"
+            safe_check = {
+                "status": "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER",
+                "image_sha256": digest,
+                "inspected_full_frame": True,
+                "forbidden_artifacts_absent": SAFE_ZONE_FORBIDDEN_ARTIFACTS,
+            }
+            write_json(facts_path, {
+                "workflow_version": WORKFLOW,
+                "job_id": job_id,
+                "station": "Agent04",
+                "status": "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                "images": [{
+                    "prompt": "Prompt1",
+                    "image_sha256": digest,
+                    "decision": "PASS",
+                    "critical_defects": [],
+                    "logo_safe_zone_visual_check": safe_check,
+                }],
+            })
+            write_json(manifest_path, {
+                "workflow_version": WORKFLOW,
+                "job_id": job_id,
+                "station": "Agent04",
+                "status": "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                "done": ["Prompt1"],
+                "approved_png_output_dir": str(qc_output.relative_to(root)),
+                "facts_path": str(facts_path.relative_to(root)),
+                "approved_pngs": [{
+                    "prompt": "Prompt1",
+                    "path": str(source.relative_to(root)),
+                    "sha256": digest,
+                    "final_webp_filename": "automatic-final.webp",
+                    "logo_safe_zone_visual_status": (
+                        "PASS_NO_VISIBLE_SAFE_ZONE_PLACEHOLDER"
+                    ),
+                }],
+            })
+            committed = run_script(
+                "wcb_commit_handoff.py",
+                "--job-card", str(card_path),
+                "--station", "Agent04",
+                "--status", "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT",
+                "--done", "Prompt1",
+                "--missing", "Prompt2",
+                "--manifest-path", str(manifest_path),
+                "--facts-path", str(facts_path),
+                "--next-station", "MCP_WEBP_EXPORT",
+                "--next-action", "automatic export",
+                "--workspace", str(root),
+                "--config", str(config_path),
+            )
+            payload = json.loads(committed.stdout)
+            self.assertEqual(payload["dispatch"]["mode"], "AUTOMATIC_SCRIPT")
+            self.assertEqual(payload["automatic_export"]["status"], "PASS")
+            self.assertTrue((final_dir / "automatic-final.webp").is_file())
+            self.assertEqual(
+                len(list((report / "webp-export-permits").glob("*.json"))),
+                1,
+            )
+            self.assertEqual(
+                len(list((report / "webp-export-manifests").glob("*.json"))),
+                1,
+            )
+            exported_card = json.loads(card_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                exported_card["state"]["facts"]["prompt_delivery"]["items"][
+                    "Prompt1"
+                ]["status"],
+                "EXPORTED",
+            )
+            permit_payload = json.loads(
+                Path(payload["automatic_export"]["permit"]).read_text(
+                    encoding="utf-8"
+                )
+            )
+            result_snapshot = root / permit_payload["agent04_result_path"]
+            repeated = run_script(
+                "wcb_prompt_export_dispatch.py",
+                "--job-card", str(card_path),
+                "--agent04-result", str(result_snapshot),
+                "--workspace", str(root),
+                "--config", str(config_path),
+            )
+            self.assertEqual(
+                json.loads(repeated.stdout)["status"],
+                "ALREADY_EXPORTED",
+            )
+            next_round_result = json.loads(
+                result_snapshot.read_text(encoding="utf-8")
+            )
+            next_round_result["created_at"] = "2026-07-30T12:00:00Z"
+            next_round_bytes = (
+                json.dumps(
+                    next_round_result,
+                    ensure_ascii=False,
+                    indent=2,
+                ) + "\n"
+            ).encode("utf-8")
+            next_round_sha = hashlib.sha256(next_round_bytes).hexdigest()
+            next_round_snapshot = (
+                report / "station-results/Agent04" / f"{next_round_sha}.json"
+            )
+            next_round_snapshot.write_bytes(next_round_bytes)
+            next_round = run_script(
+                "wcb_prompt_export_dispatch.py",
+                "--job-card", str(card_path),
+                "--agent04-result", str(next_round_snapshot),
+                "--workspace", str(root),
+                "--config", str(config_path),
+            )
+            self.assertEqual(json.loads(next_round.stdout)["status"], "PASS")
+            self.assertEqual(
+                len(list((report / "webp-export-permits").glob("*.json"))),
+                2,
+            )
+            self.assertEqual(
+                len(list((report / "webp-export-manifests").glob("*.json"))),
+                2,
+            )
     def test_token_ledger_deduplicates_turns_and_uses_exact_window(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1861,6 +3916,10 @@ class ReviewEfficiencyTests(unittest.TestCase):
                 "2026-07-01T00:00:03Z",
                 "--final-images",
                 "2",
+                "--requested-prompts",
+                "4",
+                "--imagegen-calls",
+                "3",
                 "--config",
                 str(ledger_config),
             )
@@ -1874,9 +3933,49 @@ class ReviewEfficiencyTests(unittest.TestCase):
             self.assertEqual(summary["station_wall_time_seconds"], 2.0)
             self.assertEqual(summary["timing_status"], "RECORDED")
             self.assertEqual(summary["timing"]["elapsed_seconds"], 3)
+            self.assertEqual(summary["requested_prompts"], 4)
+            self.assertEqual(
+                summary["unit_costs"]["per_requested_prompt"]["count"],
+                4,
+            )
+            self.assertEqual(
+                summary["unit_costs"]["per_imagegen_call"]["count"],
+                3,
+            )
+            self.assertEqual(
+                summary["unit_costs"]["per_exported_image"][
+                    "full_cost_status"
+                ],
+                "UNAVAILABLE_IMAGEGEN_NOT_RECORDED",
+            )
+            self.assertIsNone(
+                summary["unit_costs"]["per_exported_image"][
+                    "full_cost_thb"
+                ]
+            )
             markdown = (root / "summary.md").read_text(encoding="utf-8")
-            self.assertIn("User elapsed time: 0.1 min", markdown)
+            self.assertIn("Total wall time from queue: 0.1 min", markdown)
             self.assertIn("may overlap", markdown)
+            self.assertIn("Prompt ที่สั่ง", markdown)
+            self.assertIn("ภาพที่ผ่านและส่งออก", markdown)
+            self.assertIn(
+                "Full cost: คำนวณไม่ได้ (ไม่มีหลักฐานค่า ImageGen)",
+                markdown,
+            )
+
+    def test_unit_costs_separate_requested_generated_and_exported_basis(self) -> None:
+        requested = ledger_unit_costs(8, 1096.66, None)
+        generated = ledger_unit_costs(13, 1096.66, None)
+        exported = ledger_unit_costs(4, 1096.66, None)
+        self.assertEqual(requested["token_cost_thb"], 137.08)
+        self.assertEqual(generated["token_cost_thb"], 84.36)
+        self.assertEqual(exported["token_cost_thb"], 274.17)
+        self.assertIsNone(exported["full_cost_thb"])
+
+        billed = ledger_unit_costs(4, 1096.66, 400.0)
+        self.assertEqual(billed["token_cost_thb"], 274.17)
+        self.assertEqual(billed["image_generation_cost_thb"], 100.0)
+        self.assertEqual(billed["full_cost_thb"], 374.17)
 
     def test_job_state_records_every_compatible_batch_source_folder(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1995,6 +4094,7 @@ class ReviewEfficiencyTests(unittest.TestCase):
                         "model_calls": calls,
                         "token_cost_thb": cost,
                         "known_total_cost_thb": cost,
+                        "requested_prompts": index * 4,
                         "final_images": images,
                         "tokens": {
                             "input_tokens": total_tokens,
@@ -2007,6 +4107,9 @@ class ReviewEfficiencyTests(unittest.TestCase):
                         "image_generation": {"calls": images, "cost_thb": None},
                         "timing": {
                             "elapsed_seconds": index * 60,
+                            "timing_mode": "LIFECYCLE_EVENTS",
+                            "queue_wait_seconds": index * 10,
+                            "execution_time_seconds": index * 40,
                             "repair_cycles": (
                                 []
                                 if index == 1
@@ -2044,10 +4147,36 @@ class ReviewEfficiencyTests(unittest.TestCase):
             self.assertEqual(rollup["totals"]["model_calls"], 432)
             self.assertEqual(rollup["totals"]["total_tokens"], 58_539_431)
             self.assertEqual(rollup["totals"]["known_total_cost_thb"], 1687.65)
+            self.assertIsNone(rollup["totals"]["full_cost_thb"])
+            self.assertEqual(rollup["requested_prompts"], 12)
             self.assertEqual(rollup["delivered_images"], 8)
+            self.assertEqual(
+                rollup["unit_costs"]["per_requested_prompt"][
+                    "token_cost_thb"
+                ],
+                140.64,
+            )
+            self.assertEqual(
+                rollup["unit_costs"]["per_exported_image"][
+                    "token_cost_thb"
+                ],
+                210.96,
+            )
             self.assertEqual(
                 rollup["totals"]["job_elapsed_seconds"],
                 180,
+            )
+            self.assertEqual(
+                rollup["totals"]["queue_wait_seconds"],
+                30,
+            )
+            self.assertEqual(
+                rollup["totals"]["execution_time_seconds"],
+                120,
+            )
+            self.assertEqual(
+                rollup["totals"]["timing_split_status"],
+                "RECORDED_ALL_JOBS",
             )
             self.assertEqual(rollup["totals"]["repair_cycles"], 2)
             self.assertEqual(
@@ -2236,6 +4365,33 @@ class ReviewEfficiencyTests(unittest.TestCase):
         )
         agent05 = (REPO / ".codex/agents/05-news-cover-producer.toml").read_text(encoding="utf-8")
         self.assertNotIn("wcb_review_controller", agent05)
+
+    def test_producer_saves_valid_single_image_and_routes_qc_warnings(self) -> None:
+        config = json.loads((REPO / "config/wcb_factory.json").read_text(encoding="utf-8"))
+        policy = config["production_policy"]
+        self.assertTrue(policy["single_valid_returned_image_must_be_saved"])
+        self.assertFalse(policy["producer_semantic_qc_allowed"])
+        self.assertTrue(policy["suspected_defects_route_as_warning"])
+        self.assertEqual(policy["producer_warning_field"], "producer_warnings")
+        self.assertEqual(
+            policy["producer_blocking_conditions"],
+            [
+                "NO_IMAGE_RETURNED",
+                "UNREADABLE_OR_CORRUPT_OUTPUT",
+                "MULTIPLE_IMAGE_OR_MULTI_CANDIDATE_OUTPUT",
+            ],
+        )
+        skill = (
+            REPO / ".codex/skills/wcb-image-production-station/SKILL.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Save every valid single standalone image", skill)
+        self.assertIn("producer_warnings", skill)
+        for lane in ("02a", "02b", "02c"):
+            agent = (
+                REPO / f".codex/agents/{lane}-image-producer.toml"
+            ).read_text(encoding="utf-8")
+            self.assertIn("valid single image", agent)
+            self.assertIn("producer_warnings", agent)
 
 
 if __name__ == "__main__":

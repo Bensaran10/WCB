@@ -1,50 +1,77 @@
 {
-  "schema_version": 9,
-  "workflow_version": "2026.07.28.3",
+  "schema_version": 15,
+  "workflow_version": "2026.07.30.15",
   "workflow_activation": {
-    "status": "ACTIVE",
-    "rule_update": "PROMPT_LEVEL_QC_PARTIAL_DELIVERY_2026_07_28",
+    "status": "PENDING",
+    "rule_update": "WORKFLOW_15_PER_PROMPT_FLOW_QUEUE_CAPACITY_2026_07_30",
+    "latest_rule_update": "WORKFLOW_15_PER_PROMPT_FLOW_QUEUE_CAPACITY_2026_07_30",
+    "active_rule_updates": [
+      "PROMPT_LEVEL_QC_PARTIAL_DELIVERY_2026_07_28",
+      "AUTOMATIC_IDLE_CONTEXT_ROTATION_2026_07_29",
+      "COST_PER_REQUEST_GENERATION_EXPORT_2026_07_29",
+      "REPAIR_TRANSACTION_TIMING_SAFE_ZONE_EFFICIENCY_2026_07_29",
+      "PRODUCER_SAVE_AND_ROUTE_QC_OWNERSHIP_2026_07_29",
+      "PERSISTENT_RULE_CACHE_COMPACT_CONTEXT_2026_07_29",
+      "IMAGEGEN_REFERENCE_QC_ENFORCEMENT_2026_07_29",
+      "PARALLEL_SEMANTIC_QC_POOLS_2026_07_29",
+      "LANGUAGE_TRANSLATION_QC_RUBRIC_2026_07_29",
+      "AGENT01_REFERENCE_VISUAL_AUDIT_2026_07_29",
+      "REFERENCE_STYLE_COUNT_SOURCE_FIT_2026_07_29",
+      "DEFECT_SPECIFIC_REPAIR_BRIEF_2026_07_29",
+      "WORKFLOW_13_QUEUE_EXPORT_REPAIR_HOTFIX_2026_07_30",
+      "WORKFLOW_14_AUTOMATIC_EXPORT_FIFO_TIMEOUT_2026_07_30",
+      "WORKFLOW_15_PER_PROMPT_FLOW_QUEUE_CAPACITY_2026_07_30"
+    ],
     "affected_stations": [
       "Agent00",
+      "Agent01",
+      "Agent02",
+      "Agent02A",
+      "Agent02B",
+      "Agent02C",
       "Agent04",
-      "Agent02"
+      "Agent04A",
+      "Agent04B",
+      "Agent05",
+      "Agent06",
+      "Agent06A",
+      "Agent06B",
+      "Agent06C",
+      "Agent07"
     ],
-    "auto_rotation_allowed": false,
+    "auto_rotation_allowed": true,
     "activation_requires_user_command": true,
-    "new_job_dispatch_allowed": true,
-    "pending_action": "NONE",
-    "pending_rule_update": null,
-    "rule_synced_stations": [
-      "Agent00",
-      "Agent04",
-      "Agent02"
-    ],
+    "new_job_dispatch_allowed": false,
+    "pending_action": "SYNC_AFFECTED_IDLE_STATIONS_THEN_USER_ACTIVATION",
+    "pending_rule_update": "WORKFLOW_15_PER_PROMPT_FLOW_QUEUE_CAPACITY_2026_07_30",
+    "rule_synced_stations": [],
     "rule_sync_progress": {
-      "status": "SYNCED_ACTIVE",
-      "confirmed_at_bangkok": "2026-07-28T14:30:22+0700",
-      "confirmation": "USER_ORDERED_PROMPT_LEVEL_REVIEW_TEST_OUTPUT"
+      "status": "PENDING",
+      "confirmation": "PENDING_0_OF_15"
     },
     "pending_user_rotation_stations": [],
     "last_rotation": {
-      "completed_at_bangkok": "2026-07-27T14:06:14+07:00",
-      "trigger": "EXPLICIT_USER_COMMAND",
-      "scope": "OVER_THRESHOLD_AFFECTED_STATIONS",
-      "new_thread_count": 6,
-      "old_thread_archive_count": 6,
-      "rule_update_status": "APPLIED_TO_NEW_AND_RULE_SYNCED_STATIONS",
+      "completed_at_bangkok": "2026-07-30T08:04:02+0700",
+      "trigger": "USER_REQUESTED_CONVEYOR_THREAD_ROTATION_IDLE_CONFIRMED",
+      "scope": "Agent00,Agent01,Agent02,Agent02A,Agent02B,Agent02C,Agent04,Agent04B,Agent05,Agent06,Agent06A,Agent06C,Agent07",
+      "new_thread_count": 13,
+      "old_thread_archive_count": 13,
+      "rule_update_status": "AUTOMATIC_IDLE_CONTEXT_ROTATION_ACTIVE",
       "model_preflight_status": "PASS",
       "expected_model": "gpt-5.5",
       "created_thread_model": "gpt-5.5",
       "registered_thread_model": "gpt-5.5",
+      "audit_path": "jobs/Project Manager/Station Rotation/20260730T080402+0700-user-conveyor-rotation.json",
       "next_action": "NONE"
     },
     "last_rule_sync": {
-      "completed_at_bangkok": "2026-07-28T12:26:13+0700",
-      "trigger": "EXPLICIT_USER_RULE_UPDATE_AND_TEST_RUN",
-      "affected_station_count": 6,
+      "completed_at_bangkok": "2026-07-30T06:31:43+0700",
+      "trigger": "WORKFLOW_14_AUTOMATIC_EXPORT_FIFO_TIMEOUT_2026_07_30",
+      "affected_station_count": 15,
       "new_threads_created_then_archived": 0,
-      "existing_threads_rule_update_status": "STANDBY_CONFIRMED_NEWS_BATCH_EFFICIENCY_AND_LEDGER_ACCURACY_2026_07_28",
-      "model_preflight_status": "PASS",
+      "new_worker_threads_registered": 0,
+      "existing_threads_rule_update_status": "RULE_SYNC_CONFIRMED_WORKFLOW_14_AUTOMATIC_EXPORT_FIFO_TIMEOUT_15_OF_15",
+      "model_preflight_status": "PASS_SESSION_LOG_CONFIRMED_GPT_5_5",
       "next_action": "NONE"
     }
   },
@@ -73,12 +100,124 @@
     "global_summary_cover_pair_allowed": false,
     "final_two_nonblank_lines_are_last_image_cover_fields": true
   },
+  "language_translation_qc_rubric": {
+    "enabled": true,
+    "mode": "shadow_score",
+    "rubric_version": 1,
+    "source_reference": {
+      "name": "Peter Newmark translation principles",
+      "path": "/Users/saransuw/Desktop/ทดสอบแปล/Tester/Test2/Reference/peter_newmark_translation_principles.md",
+      "sha256": "7d437631a85b12f59bf264574282485025d721649d9cd102c1796a6c7ba82316",
+      "usage": "design_reference_only_not_routine_station_input"
+    },
+    "applies_when": {
+      "source_prompt_language": "English",
+      "visible_text_language": "resolved_on_image_language from Target Country"
+    },
+    "routine_context_policy": {
+      "do_not_reread_reference": true,
+      "use_compact_rubric_from_context_or_packet": true,
+      "agent06_workers_read_only_assigned_prompt_packet": true
+    },
+    "total_max": 10,
+    "pass_score": 8.5,
+    "score_enforcement": "shadow_only_until_user_activation",
+    "below_pass_score_recommended_status": "FIX_TEXT",
+    "hard_gates_affect_status": true,
+    "dimensions": {
+      "target_language_compliance": {
+        "max": 2,
+        "minimum": 2,
+        "description": "Visible text uses only the resolved language from Target Country except source-required names/terms."
+      },
+      "meaning_fidelity_from_english_prompt": {
+        "max": 2,
+        "minimum": 1.6,
+        "description": "Translated visible text preserves the English Prompt's core meaning, intent, claims, and tone without adding or dropping key meaning."
+      },
+      "names_numbers_terms_accuracy": {
+        "max": 1.5,
+        "minimum": 1.2,
+        "description": "Names, brands, countries, numbers, finance/news terms, symbols, and proper nouns remain accurate."
+      },
+      "communicative_clarity": {
+        "max": 1.5,
+        "minimum": 1.1,
+        "description": "Target-country readers can quickly understand and respond to the message as intended."
+      },
+      "natural_target_language_expression": {
+        "max": 1,
+        "minimum": 0.7,
+        "description": "The wording is natural in the target language and not stiff literal translation."
+      },
+      "grammar_spelling_script_mojibake": {
+        "max": 1,
+        "minimum": 1,
+        "description": "Grammar, spelling, script marks, punctuation, and encoding are correct with no mojibake."
+      },
+      "visible_text_readability": {
+        "max": 1,
+        "minimum": 0.8,
+        "description": "Text is readable on the actual image and line breaks do not change meaning."
+      }
+    },
+    "hard_gates": [
+      "wrong_language_for_target_country",
+      "core_meaning_or_claim_reversal",
+      "critical_name_number_term_error",
+      "unsupported_added_claim",
+      "mojibake_or_unreadable_text",
+      "unapproved_english_left_on_image"
+    ],
+    "required_fact_fields": [
+      "translation_qc_score",
+      "translation_qc_breakdown",
+      "translation_qc_notes",
+      "translation_qc_hard_gates"
+    ],
+    "status_mapping": {
+      "pass": "LANGUAGE_PASS",
+      "no_visible_text": "NO_VISIBLE_TEXT_CONFIRMED",
+      "repair": "FIX_TEXT",
+      "blocked": "LANGUAGE_BLOCKED"
+    }
+  },
   "context_policy": {
     "state_authority": "job_files",
     "thread_history_authoritative": false,
+    "persistent_station_rule_cache": {
+      "schema_version": 1,
+      "enabled": true,
+      "gate_script": "scripts/wcb_station_context.py",
+      "receipt_root": "jobs/Project Manager/Station Rule Cache",
+      "routine_rule_source_reads": "FORBIDDEN_ON_RULE_CACHE_HIT",
+      "routine_full_job_card_reads": "FORBIDDEN_USE_COMPACT_WORK_CONTEXT",
+      "routine_full_config_reads": "FORBIDDEN_PASS_PATH_TO_DETERMINISTIC_SCRIPT",
+      "routine_implementation_script_reads": "FORBIDDEN_UNLESS_EXPLICIT_DEBUG_OR_CODE_CHANGE",
+      "refresh_triggers": [
+        "RULE_CACHE_REFRESH_REQUIRED",
+        "EXPLICIT_RULE_SYNC"
+      ],
+      "refresh_scope": "changed_sources_only",
+      "cache_identity": [
+        "workflow_version",
+        "registered_thread_id",
+        "agent_config_sha256",
+        "policy_source_sha256",
+        "procedure_source_sha256",
+        "context_policy_sha256"
+      ],
+      "routine_model_reads": [
+        "compact_work_context",
+        "current_staged_packet",
+        "files_explicitly_referenced_by_current_packet"
+      ],
+      "job_card_usage_on_cache_hit": "SCRIPT_ARGUMENT_ONLY",
+      "config_usage_on_cache_hit": "SCRIPT_ARGUMENT_ONLY"
+    },
     "one_active_job_per_station": true,
-    "thread_rotation": "conditional_on_health_major_change_or_user_command",
-    "thread_rotation_auto_allowed": false,
+    "thread_rotation": "automatic_on_health_threshold_when_idle",
+    "thread_rotation_auto_allowed": true,
     "rule_sync_preferred_when_safe": true,
     "rule_sync_requires_idle_station": true,
     "rule_sync_requires_no_system_error": true,
@@ -97,8 +236,26 @@
       "explicit_user_rotate"
     ],
     "thread_rotation_input_token_recommendation": 100000,
-    "thread_rotation_status": "ROTATION_RECOMMENDED",
+    "thread_rotation_status": "AUTO_ROTATION_REQUIRED",
     "rule_sync_status": "RULE_SYNC_RECOMMENDED",
+    "thread_rotation_checkpoints": [
+      "before_new_job_model_preflight",
+      "after_terminal_station_release",
+      "after_prompt_worker_release"
+    ],
+    "prompt_worker_rotation_during_parent_job_allowed": true,
+    "prompt_worker_rotation_requires_no_active_assignment": true,
+    "thread_rotation_requires_idle_confirmation": true,
+    "thread_rotation_failure_action": "KEEP_CURRENT_REGISTERED_AND_CONTINUE_IF_MODEL_PREFLIGHT_PASSES",
+    "thread_rotation_transaction_order": [
+      "confirm_old_thread_idle",
+      "create_replacement_thread",
+      "confirm_replacement_standby",
+      "verify_replacement_model",
+      "update_exact_registry_entry",
+      "archive_replaced_thread",
+      "record_rotation_audit"
+    ],
     "thread_hygiene": {
       "archive_replaced_thread_after_new_standby": true,
       "archive_mistaken_new_thread_immediately": true,
@@ -168,9 +325,14 @@
     "mode": "deterministic_controller_with_registered_producers",
     "direct_image_executor_enabled": false,
     "event_only_dispatch": true,
+    "controller_prepare_calls_per_round": 1,
+    "producer_dispatch_mode": "parallel_single_wave",
+    "controller_collect_calls_per_round": 1,
+    "producer_result_dispatch": "PER_PROMPT_STREAMING",
     "repeated_wait_or_snapshot_guard": true,
     "call_budget_is_warning_only": true,
-    "contract_schema_version": 4,
+    "max_prompts_per_job": 8,
+    "contract_schema_version": 8,
     "contract_path": "jobs/Prompt checker/output/{job_id}/review-generation-contract.json",
     "controller_manifest_path": "jobs/Image Producer/Report/{job_id}/review-controller-manifest.json",
     "lane_packet_root": "jobs/Image Producer/input/{job_id}/lanes",
@@ -188,6 +350,84 @@
     "final_webp_filename_source": "Brief/source package",
     "prompt_number_final_webp_forbidden": true
   },
+  "prompt_flow": {
+    "review_article_image_mode": "PER_PROMPT_STREAMING",
+    "normal_run_producer_collect": "PER_PROMPT",
+    "postprocess_station": "POSTPROCESS_SCRIPT",
+    "postprocess_steps": ["RESIZE_SCRIPT", "LOGO_SCRIPT"],
+    "canonical_events_per_step_required": true,
+    "repair_lane": "REPAIR",
+    "new_work_lane": "PRODUCTION"
+  },
+  "packet_budget": {
+    "enabled": true,
+    "routing_validation_soft_max_chars": 32000,
+    "prompt_qc_soft_max_chars": 80000,
+    "reference_contract_soft_max_chars": 80000,
+    "hard_max_chars": 160000,
+    "oversize_status": "PACKET_BUDGET_EXCEEDED",
+    "reports_must_not_be_attached": true
+  },
+  "language_qc_pool": {
+    "enabled": true,
+    "job_types": [
+      "review",
+      "article_image"
+    ],
+    "logical_station": "Agent06",
+    "workers": [
+      "Agent06A",
+      "Agent06B",
+      "Agent06C"
+    ],
+    "max_parallel": 3,
+    "maximum_prompts": 8,
+    "assignment_policy": "first_available_with_stable_repair_owner",
+    "maximum_distribution": [
+      3,
+      3,
+      2
+    ],
+    "repair_owner_policy": "same_worker_by_prompt_for_job",
+    "packet_scope": "one_prompt_per_model_call",
+    "stream_completed_prompts": true,
+    "controller_model_merge_allowed": false,
+    "script": "scripts/wcb_semantic_qc_pool.py",
+    "manifest_path": "jobs/Language QC/Report/{job_id}/language-qc-pool-{purpose}.json",
+    "assignment_path": "jobs/Language QC/input/{job_id}/workers/{worker}/{prompt}/{purpose}/worker-assignment.json",
+    "worker_result_path": "jobs/Language QC/Report/{job_id}/workers/{worker}/{prompt}/{purpose}/worker-result.json",
+    "collector_result_path": "jobs/Language QC/Report/{job_id}/language-qc-pool-{purpose}-result.json"
+  },
+  "visual_qc_pool": {
+    "enabled": true,
+    "job_types": [
+      "review",
+      "article_image"
+    ],
+    "logical_station": "Agent04",
+    "workers": [
+      "Agent04A",
+      "Agent04B"
+    ],
+    "max_parallel": 2,
+    "maximum_prompts": 8,
+    "assignment_policy": "first_available_with_stable_repair_owner",
+    "maximum_distribution": [
+      4,
+      4
+    ],
+    "repair_owner_policy": "same_worker_by_prompt_for_job",
+    "packet_scope": "one_prompt_per_model_call",
+    "stream_completed_prompts": true,
+    "controller_model_merge_allowed": false,
+    "safe_zone_mini_check_uses_same_prompt_owner": true,
+    "safe_zone_clearance_reused_by_final_qc": true,
+    "script": "scripts/wcb_semantic_qc_pool.py",
+    "manifest_path": "jobs/QC/Report/{job_id}/visual-qc-pool-{purpose}.json",
+    "assignment_path": "jobs/QC/input/{job_id}/workers/{worker}/{prompt}/{purpose}/worker-assignment.json",
+    "worker_result_path": "jobs/QC/Report/{job_id}/workers/{worker}/{prompt}/{purpose}/worker-result.json",
+    "collector_result_path": "jobs/QC/Report/{job_id}/visual-qc-pool-{purpose}-result.json"
+  },
   "review_reference_policy": {
     "enabled": true,
     "job_types": [
@@ -204,29 +444,92 @@
     "owner_station": "Agent01",
     "producer_search_allowed": false,
     "qc_owner_station": "Agent04",
-    "reference_role": "style_layout_composition_quality_only",
+    "reference_role": "style_count_quality_only",
     "facts_authority": "Brief/Notes/Evidence/job-card only",
-    "quality_target": "generated image must match or exceed the selected reference in polish, hierarchy, readability, and broker-review usefulness",
+    "quality_target": "generated image must match or exceed the selected reference in style, polish, hierarchy, readability, broker-review usefulness, and evidence image count without copying reference evidence-frame geometry",
     "manifest_fields": [
       "reference_paths_by_prompt",
       "reference_capacity_by_prompt",
       "reference_role_by_prompt",
       "reference_quality_target_by_prompt",
-      "reference_status_by_prompt"
+      "reference_status_by_prompt",
+      "reference_safe_zone_compatibility_by_prompt",
+      "reference_composition_adjustment_by_prompt",
+      "reference_contract_by_prompt",
+      "broker_identity_by_prompt"
     ],
     "contract_fields": [
       "reference_paths_by_prompt",
       "reference_capacity_by_prompt",
       "reference_role_by_prompt",
       "reference_quality_target_by_prompt",
-      "reference_status_by_prompt"
+      "reference_status_by_prompt",
+      "reference_safe_zone_compatibility_by_prompt",
+      "reference_composition_adjustment_by_prompt",
+      "reference_contract_by_prompt",
+      "broker_identity_by_prompt"
+    ],
+    "safe_zone_compatibility_required": true,
+    "safe_zone_compatibility_values": [
+      "COMPATIBLE",
+      "ADJUST_REQUIRED",
+      "NO_FIT"
+    ],
+    "top_right_conflict_action": "choose another reference or move the conflicting composition below the generation exclusion",
+    "adjustment_must_be_written_into_prompt": true,
+    "attachment_required_every_imagegen_call": true,
+    "attachment_required_on_repair": true,
+    "imagegen_reference_instruction": "Use every attached review Reference as the visual target for style, Mood & Tone, color, background treatment, border/card styling, typography hierarchy, polish, readability, and the required number of evidence images only. Agent01 has already inspected the Reference and encoded a Reference Contract. Do not copy the Reference evidence frame geometry, placeholder media, sample images, scenic filler, synthetic background, logo, label, number, or claim inside or behind the supplied evidence. Let ImageGen compose fresh evidence frames that fit each supplied source image's original aspect ratio with only minimal deliberate border or padding. Preserve every supplied evidence image uncropped, undistorted, unreflowed, and unredrawn. A portrait source must remain portrait; never force it into a retained landscape Reference frame. Adapt only the current Brief facts, approved text, supplied evidence, broker identity, and Safe Zone. Do not replace the Reference style with a generic WCB layout, editorial hero layout, cream/gold theme, decorative wave system, or any new visual system.",
+    "reference_contract_required": true,
+    "reference_contract_fields": [
+      "image_count",
+      "visual_hierarchy",
+      "palette",
+      "background",
+      "spacing_density",
+      "text_zones",
+      "broker_identity_region",
+      "safe_zone_adaptation",
+      "must_match",
+      "forbidden_style_drift",
+      "reference_visual_audit",
+      "reference_page_system",
+      "reference_nontransferable_content",
+      "evidence_frame_fit",
+      "allowed_adaptations"
+    ],
+    "layout_regions_required": false,
+    "layout_regions_authority": "OPTIONAL_STYLE_OBSERVATION_ONLY_NOT_EVIDENCE_GEOMETRY",
+    "normalized_layout_region_fields": [
+      "role",
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "reference_page_system_fields": [
+      "style_summary",
+      "mood_tone",
+      "top_band",
+      "bottom_band",
+      "background",
+      "palette",
+      "border_card_treatment",
+      "typography_hierarchy",
+      "spacing_composition",
+      "evidence_image_count"
+    ],
+    "reference_nontransferable_content_required": [
+      "Reference sample media",
+      "Reference placeholder illustration, scene, or synthetic filler",
+      "Reference logo, text, label, number, or claim not approved by current evidence"
     ]
   },
   "asset_fidelity_policy": {
     "generation_tool": "imagegen",
     "other_composition_tools_allowed": false,
     "exact_instruction_required_in_prompt": true,
-    "imagegen_exact_source_instruction": "Use every attached source image exactly as provided and preserve it 100% identical to the original. Do not redraw, recreate, regenerate, stylize, retouch, reinterpret, replace, or modify any logo, text, number, color, proportion, UI element, or layout inside the attached image. Only scale and place the original attached image within the final composition.",
+    "imagegen_exact_source_instruction": "Use every attached source image exactly as provided and preserve it 100% identical to the original. Do not redraw, recreate, regenerate, stylize, retouch, reinterpret, replace, or modify any logo, text, number, color, proportion, UI element, or layout inside the attached image. Only scale and place the original attached image within the final composition. For each evidence image, create a fresh evidence frame that follows the source aspect ratio with only minimal border or padding; do not crop, distort, reflow, force into Reference frame geometry, or place the evidence over Reference placeholder art or generated filler.",
     "real_asset_replacement_is_critical": true,
     "screenshot_redraw_is_critical": true,
     "logo_redraw_is_critical": true,
@@ -241,9 +544,59 @@
       "restyle",
       "hallucinated reconstruction",
       "material layout distortion",
+      "evidence frame not fitted to source aspect ratio",
+      "reference evidence frame geometry copied",
+      "reference placeholder retained inside or behind evidence frame",
       "generated substitute"
     ],
     "qc_result": "CRITICAL_DEFECT_REGENERATE"
+  },
+  "phone_mockup_guidance": {
+    "enabled": true,
+    "enforcement": "ADVISORY_ONLY",
+    "applies_to": [
+      "review",
+      "article_image"
+    ],
+    "library_root": "assets/Mock up",
+    "owner_station": "Agent01",
+    "recommended_when_prompt_or_reference_contains": [
+      "app",
+      "mobile",
+      "phone",
+      "telefono",
+      "teléfono",
+      "platform",
+      "MT4",
+      "MT5",
+      "WebTrader",
+      "แพลตฟอร์ม",
+      "มือถือ",
+      "โทรศัพท์"
+    ],
+    "allowed_mockups": [
+      "iphone-mockup-2d-black-transparent.png",
+      "iphone-mockup-2d-silver-transparent.png",
+      "iphone-mockup-3d-side-lying-more-front-left-silver-transparent.png",
+      "iphone-mockup-3d-side-lying-more-front-right-dark-transparent.png"
+    ],
+    "recommended_stage_as_source_asset": true,
+    "imagegen_guidance": "When a Prompt requires a phone/app/platform composition, Agent01 may attach a supplied phone mockup from assets/Mock up so Agent02 can use it as the device-frame guide. Prefer preserving the mockup frame/bezel proportions and transparency treatment instead of inventing a new phone. This is guidance only; do not block a job solely because no mockup was attached.",
+    "qc_note_only_code": "PHONE_MOCKUP_ASSET_AVAILABLE"
+  },
+  "broker_identity_policy": {
+    "applies_to": [
+      "review",
+      "article_image"
+    ],
+    "asset_required": true,
+    "asset_must_be_attached_to_imagegen": true,
+    "asset_must_be_in_prompt_asset_set": true,
+    "imagegen_instruction": "Use the attached broker logo exactly as supplied and make the broker identity clearly recognizable at normal full-frame viewing size. Preserve the logo shape, text, colors, and proportions. Do not redraw, stylize, substitute, or invent it. Keep it outside the website-logo Safe Zone and do not let the WCB website logo overpower it.",
+    "minimum_prominence_score": 0.8,
+    "required_qc_status": "PASS_PROMINENT_AND_ACCURATE",
+    "wcb_logo_must_not_overpower_broker": true,
+    "missing_or_redrawn_result": "CRITICAL_DEFECT_REGENERATE"
   },
   "logo_safe_zone_policy": {
     "severity": "CRITICAL",
@@ -253,7 +606,31 @@
       "logo_only"
     ],
     "exact_generation_instruction_required_in_prompt": true,
-    "exact_generation_instruction": "Keep the entire website-logo Safe Zone visually indistinguishable from the surrounding background. Do not draw any dashed, dotted, or solid outline; corner marks; box; frame; panel; badge; mask; glow; shadow; highlight; placeholder; guide; label; or other visible boundary in or around the Safe Zone.",
+    "exact_generation_instruction": "Keep the entire website-logo Safe Zone visually indistinguishable from the surrounding background. During generation, keep every object, card, phone, text, badge, face, and focal detail outside the top-right exclusion covering the rightmost 25% and top 20% of the frame; on the 1024x576 planning canvas treat x >= 760 and y <= 110 as the buffered exclusion. Do not draw any dashed, dotted, or solid outline; corner marks; box; frame; panel; badge; mask; glow; shadow; highlight; placeholder; guide; label; or other visible boundary in or around the Safe Zone.",
+    "generation_exclusion": {
+      "coordinate_mode": "normalized_with_1024x576_planning_fallback",
+      "right_fraction": 0.25,
+      "top_fraction": 0.2,
+      "planning_canvas": [
+        1024,
+        576
+      ],
+      "buffered_x_min": 760,
+      "buffered_y_max": 110,
+      "forbidden_content": [
+        "objects",
+        "cards",
+        "phones",
+        "text",
+        "badges",
+        "faces",
+        "focal_details"
+      ]
+    },
+    "post_resize_qc_exclusion": {
+      "x_min": 785,
+      "y_max": 90
+    },
     "background_must_continue_seamlessly": true,
     "forbidden_visible_artifacts": [
       "dashed_outline",
@@ -316,6 +693,11 @@
   },
   "review_pre_qc": {
     "packet_script": "scripts/wcb_review_qc_packet.py",
+    "semantic_packet_scope": "one_prompt_per_model_call",
+    "controller_inventory_model_read_allowed": false,
+    "per_prompt_packet_path": "jobs/Image Producer/Report/{job_id}/review-qc-packets/{prompt}.json",
+    "agent06_staged_packet_path": "jobs/Language QC/input/{job_id}/prompts/{prompt}/review-qc-packet.json",
+    "agent04_staged_packet_path": "jobs/QC/input/{job_id}/prompts/{prompt}/review-qc-packet.json",
     "safe_zone_result": "WARNING_ONLY",
     "safe_zone_coordinate_system": "fixed_pixels_on_1024x576_after_resize",
     "ocr_result": "WARNING_ONLY",
@@ -333,6 +715,7 @@
       ],
       "automatic_fail": false,
       "authority": "Agent04",
+      "worker_pool": "visual_qc_pool",
       "inspect_full_frame": true,
       "inspect_safe_zone_crop": true,
       "request_path": "jobs/QC/Report/{job_id}/safe-zone-triage-request.json",
@@ -360,6 +743,9 @@
       "brief_sha256",
       "style_sha256",
       "asset_set_sha256",
+      "reference_set_sha256",
+      "reference_contract_sha256",
+      "broker_asset_sha256",
       "producer_sha256",
       "resized_sha256",
       "logo_asset_sha256",
@@ -383,52 +769,77 @@
   },
   "registered_station_tasks": {
     "Agent00": {
-      "thread_id": "019f9776-1878-71e0-bdb6-73ea61ab56d0",
+      "thread_id": "019fb08b-73ac-7d41-87ef-6b19de7bdd6c",
       "agent_config": ".codex/agents/00-project-manager.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent01": {
-      "thread_id": "019fa262-2755-70f2-a6a4-59b43f45cde3",
+      "thread_id": "019fb08b-74cc-7700-817b-b21ddac6e312",
       "agent_config": ".codex/agents/01-prompt-checker.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02": {
-      "thread_id": "019fa262-4d4c-7da1-b079-19dc9427538d",
+      "thread_id": "019fb08b-75e5-7e42-a0c3-2c2ce4b7f574",
       "agent_config": ".codex/agents/02-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02A": {
-      "thread_id": "019fa262-6cb2-7591-bf06-ef38b9642fab",
+      "thread_id": "019fb08b-7703-7d42-bb24-1c6528eb39c5",
       "agent_config": ".codex/agents/02a-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02B": {
-      "thread_id": "019f9776-1c45-7942-a3e1-3f66aed40894",
+      "thread_id": "019fb08b-7806-7521-8d0b-e65d7a747e4b",
       "agent_config": ".codex/agents/02b-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent02C": {
-      "thread_id": "019fa262-8d14-7241-93fc-7b7e84968720",
+      "thread_id": "019fb08b-7902-7251-a51b-ed482bd0e238",
       "agent_config": ".codex/agents/02c-image-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent04": {
-      "thread_id": "019fa262-ae18-74f0-92c2-6effa46a64f3",
+      "thread_id": "019fb08b-7a23-75f1-891e-5420cc01a61c",
       "agent_config": ".codex/agents/04-image-qc.toml",
       "expected_model": "gpt-5.5"
     },
+    "Agent04A": {
+      "thread_id": "019fac2c-29aa-79b2-8c93-f2d20768d2f7",
+      "agent_config": ".codex/agents/04a-image-qc.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent04B": {
+      "thread_id": "019fb08b-cd8d-78c3-a1f4-3edf7ef869f9",
+      "agent_config": ".codex/agents/04b-image-qc.toml",
+      "expected_model": "gpt-5.5"
+    },
     "Agent05": {
-      "thread_id": "019f9776-2024-7551-87bd-e6b060809621",
+      "thread_id": "019fb08b-ceb6-7410-aafc-148018bfe6a0",
       "agent_config": ".codex/agents/05-news-cover-producer.toml",
       "expected_model": "gpt-5.5"
     },
     "Agent06": {
-      "thread_id": "019fa262-d03d-7593-802a-ec72d1ff9753",
+      "thread_id": "019fb08b-cfdc-7373-a9d0-2aeb9e817eff",
       "agent_config": ".codex/agents/06-language-qc.toml",
       "expected_model": "gpt-5.5"
     },
+    "Agent06A": {
+      "thread_id": "019fb08b-d0f7-71d3-a297-0a802414d3ef",
+      "agent_config": ".codex/agents/06a-language-qc.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent06B": {
+      "thread_id": "019fac2b-ff32-7780-94e8-5d9145a9a42a",
+      "agent_config": ".codex/agents/06b-language-qc.toml",
+      "expected_model": "gpt-5.5"
+    },
+    "Agent06C": {
+      "thread_id": "019fb08b-d230-7381-8722-f427e71efe1f",
+      "agent_config": ".codex/agents/06c-language-qc.toml",
+      "expected_model": "gpt-5.5"
+    },
     "Agent07": {
-      "thread_id": "019f9776-22f6-7b20-975d-0b1b1f749bfa",
+      "thread_id": "019fb08b-d361-73e3-af68-f32eedfda20f",
       "agent_config": ".codex/agents/07-news-context-qc.toml",
       "expected_model": "gpt-5.5"
     }
@@ -441,12 +852,15 @@
   },
   "handoff_policy": {
     "mode": "single_writer_idempotent_commit",
+    "receiver_station_start_required": true,
+    "receiver_station_start_command": "scripts/wcb_job_state.py station-start",
     "station_result_is_terminal_commit_marker": true,
     "stage_next_input_before_result": true,
     "advance_before_dispatch": true,
     "receiver_rechecks_advance": false,
     "receiver_validates_without_state_write": true,
     "failed_wake_keeps_committed_state": true,
+    "wake_id_required_for_registered_station_start": true,
     "delta_affected_prompts_only": true,
     "silent_pass_allowed": false,
     "terminal_outcomes": [
@@ -455,7 +869,36 @@
       "STOP"
     ],
     "final_answer_after_commit_only": true,
-    "pass_without_canonical_result_forbidden": true
+    "pass_without_canonical_result_forbidden": true,
+    "routine_coordination_owner": "DETERMINISTIC_DISPATCH_ENVELOPE",
+    "agent00_routine_handoff_reads_allowed": false,
+    "agent00_allowed_events": [
+      "TERMINAL_EVENT",
+      "EXPLICIT_BLOCKER",
+      "REPAIR_EXCEPTION",
+      "USER_CORRECTION",
+      "FINALIZATION"
+    ],
+    "dispatch_envelope_script": "scripts/wcb_commit_handoff.py"
+  },
+  "station_queue": {
+    "mode": "LANE_PRIORITY_FIFO_PER_STATION",
+    "fifo_scope": "ALL_JOBS_ACROSS_FAST_QUEUE_BATCHES",
+    "ordering": [
+      "station_dispatch_at",
+      "canonical_job_card_path"
+    ],
+    "wake_ack_timeout_seconds": 300,
+    "timeout_status": "WAKE_ACK_TIMEOUT",
+    "timeout_detection": "EVENT_DRIVEN_QUEUE_TOUCH_NO_POLLING",
+    "pm_verification_required_before_requeue": true,
+    "automatic_requeue_without_pm_verification": false,
+    "recovery_script": "scripts/wcb_station_queue.py recover-timeout",
+    "wake_id_required_for_station_start": true,
+    "queue_lanes": {
+      "PRODUCTION": {"repair": false},
+      "REPAIR": {"repair": true, "may_not_block_production": true}
+    }
   },
   "production_policy": {
     "unit": "one_prompt_per_production_round",
@@ -466,6 +909,15 @@
     "alternate_allowed": false,
     "multi_candidate_canvas_allowed": false,
     "self_regeneration_in_same_run_allowed": false,
+    "single_valid_returned_image_must_be_saved": true,
+    "producer_semantic_qc_allowed": false,
+    "suspected_defects_route_as_warning": true,
+    "producer_warning_field": "producer_warnings",
+    "producer_blocking_conditions": [
+      "NO_IMAGE_RETURNED",
+      "UNREADABLE_OR_CORRUPT_OUTPUT",
+      "MULTIPLE_IMAGE_OR_MULTI_CANDIDATE_OUTPUT"
+    ],
     "prompt_owner_required": true,
     "owner_mapping_manifest_field": "owner_by_prompt",
     "duplicate_prompt_across_lanes_forbidden": true,
@@ -484,11 +936,63 @@
     "state_fact": "repair_quota_by_prompt",
     "review_rejecting_stations": [
       "Agent06",
-      "Agent04"
+      "Agent06A",
+      "Agent06B",
+      "Agent06C",
+      "Agent04",
+      "Agent04A",
+      "Agent04B"
     ],
     "record_before_delta_handoff": true,
     "delta_packager_requires_authorized_round": true,
     "generation_round_source": "review-qc-packet.items.{prompt}.generation_round"
+  },
+  "repair_transaction": {
+    "enabled": true,
+    "script": "scripts/wcb_repair_transaction.py",
+    "active_subset_state_field": "state.active_prompt_subset",
+    "authority_manifest": "delta-run-manifest.json",
+    "authority_fields": [
+      "active_prompt_subset",
+      "items.{prompt}.repair_round",
+      "items.{prompt}.rejected_image_path",
+      "items.{prompt}.rejected_image_sha256",
+      "active_prompt_subset_sha256"
+    ],
+    "deterministic_order": [
+      "Agent02",
+      "RESIZE_SCRIPT",
+      "LOGO_SCRIPT",
+      "REVIEW_QC_PACKET"
+    ],
+    "semantic_order": [
+      "Agent06",
+      "Agent04"
+    ],
+    "same_repair_subset_sha256_required_at_every_step": true,
+    "semantic_packet_scope": "one_prompt_per_model_call",
+    "state_done_is_repair_subset_authority": false,
+    "terminal_status": "QC_TERMINAL"
+  },
+  "repair_delta_brief_policy": {
+    "defect_specific_required_for_agent02_delta": true,
+    "source": "Agent06/Agent04 repair_rows delta_brief",
+    "required_fields": [
+      "delta_brief",
+      "defects",
+      "rejected_image_path",
+      "rejected_image_sha256",
+      "preserve_passed_elements",
+      "repair_scope"
+    ],
+    "forbidden_generic_only": true,
+    "agent02_packet_fields": [
+      "repair_input.repair_brief",
+      "repair_input.defects",
+      "repair_input.preserve_passed_elements",
+      "imagegen_contract.defect_specific_repair_brief"
+    ],
+    "missing_delta_brief_block_code": "DEFECT_SPECIFIC_REPAIR_BRIEF_REQUIRED"
   },
   "routes": {
     "news_resize": [
@@ -568,7 +1072,8 @@
     "LOGO_SCRIPT": "jobs/Logo Placer/output/{job_id}/station-result.json",
     "Agent06": "jobs/Language QC/Report/{job_id}/station-result.json",
     "Agent07": "jobs/News Context QC/Report/{job_id}/station-result.json",
-    "Agent04": "jobs/QC/Report/{job_id}/station-result.json"
+    "Agent04": "jobs/QC/Report/{job_id}/station-result.json",
+    "MCP_WEBP_EXPORT": "jobs/Project Manager/Report ประจำวัน/{job_id}/mcp-webp-export-result.json"
   },
   "station_input_roots": {
     "Agent01": "jobs/Prompt checker/input",
@@ -614,7 +1119,7 @@
     "pre_export_guard_required": true,
     "pre_export_guard_script": "scripts/wcb_webp_export_guard.py",
     "pre_export_guard_schema_version": 1,
-    "pre_export_guard_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/webp-export-guard.json",
+    "pre_export_guard_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/webp-export-permits/{export_batch_id}.json",
     "agent04_export_gate": {
       "required_station": "Agent04",
       "canonical_result_required": true,
@@ -640,6 +1145,26 @@
       "webp",
       "brief_img"
     ]
+  },
+  "automatic_prompt_export": {
+    "enabled": true,
+    "dispatcher_script": "scripts/wcb_prompt_export_dispatch.py",
+    "trigger": "AGENT04_CANONICAL_RESULT_COMMIT",
+    "trigger_statuses": [
+      "QC_PASS_READY_FOR_WEBP_EXPORT",
+      "PARTIAL_QC_PASS_READY_FOR_WEBP_EXPORT"
+    ],
+    "event_driven": true,
+    "polling_allowed": false,
+    "pm_or_agent_command_required_after_qc_pass": false,
+    "checksum_guard_required": true,
+    "idempotent": true,
+    "permit_scope": "ONE_IMMUTABLE_AGENT04_RESULT_SNAPSHOT_PER_EXPORT_BATCH",
+    "manifest_path": "jobs/Project Manager/Report ประจำวัน/{job_id}/webp-export-manifests/{export_batch_id}.json",
+    "fallback_output_dir": "output/{yyyymmdd}/auto/{job_id}",
+    "fallback_output_lock_owner": "AUTOMATIC_PROMPT_EXPORT_SCRIPT",
+    "failure_scope": "PROMPT_EXPORT_BATCH_ONLY",
+    "next_station_after_export": "PM_FINAL"
   },
   "partial_stop_delivery": {
     "enabled": true,
@@ -744,8 +1269,60 @@
     "dark_green_max_canvas_percent": 50,
     "support_human_percent": "3-5"
   },
+  "review_qc_rubric": {
+    "enabled": true,
+    "job_types": [
+      "review",
+      "article_image"
+    ],
+    "total_max": 10,
+    "pass_score": 8.5,
+    "dimensions": {
+      "reference_fidelity": {
+        "max": 3,
+        "minimum": 2.4
+      },
+      "asset_evidence_fidelity": {
+        "max": 2,
+        "minimum": 1.5
+      },
+      "text_readability": {
+        "max": 1.5,
+        "minimum": 1
+      },
+      "broker_prominence": {
+        "max": 1,
+        "minimum": 0.8
+      },
+      "visual_craft": {
+        "max": 1.5,
+        "minimum": 1
+      },
+      "safe_zone_technical": {
+        "max": 1,
+        "minimum": 1
+      }
+    },
+    "required_fact_fields": [
+      "score",
+      "score_breakdown",
+      "score_notes",
+      "reference_comparison",
+      "broker_identity_check"
+    ],
+    "reference_comparison_fields": [
+      "reference_sha256s",
+      "reference_contract_sha256",
+      "matched",
+      "deviations"
+    ],
+    "broker_pass_status": "PASS_PROMINENT_AND_ACCURATE",
+    "score_cannot_override_critical_defect": true,
+    "dimension_minimums_are_hard_gates": true,
+    "export_guard_enforces_rubric": true
+  },
   "quality": {
-    "pass_score": 8,
+    "pass_score": 8.5,
     "max_regenerate_rounds": 2,
     "gold_max_percent": 15,
     "texture_opacity_max_percent": 15,
@@ -786,7 +1363,24 @@
     ],
     "image_generation_cost_recording": true,
     "per_image_metrics": true,
+    "requested_prompt_count_source": "job_card.required_set",
+    "unit_cost_bases": [
+      "requested_prompt",
+      "imagegen_call",
+      "exported_image"
+    ],
+    "separate_token_and_image_generation_cost": true,
+    "full_cost_requires_image_generation_billing": true,
+    "token_only_is_cost_lower_bound_not_full_cost": true,
     "station_wall_time_metrics": true,
+    "lifecycle_events_required_for_new_jobs": [
+      "JOB_QUEUED",
+      "STATION_DISPATCHED",
+      "STATION_STARTED",
+      "STATION_RESULT"
+    ],
+    "queue_wait_separate_from_execution_time": true,
+    "agent01_prestart_wait_is_production_time": false,
     "timing_report_required": true,
     "timing_script": "scripts/wcb_job_timing.py",
     "timing_script_records_job_facts": true,
@@ -801,16 +1395,20 @@
       "warning_cost_thb_max": 700,
       "operator_cost_share_warning": 0.15,
       "station_model_calls_warning": 30,
-      "avg_input_tokens_per_call_warning": 150000
+      "avg_input_tokens_per_call_warning": 100000,
+      "job_model_calls_target_max": 150,
+      "avg_input_tokens_per_call_target_max": 100000
     }
   },
   "latency_diagnostics": {
     "authority": "WARNING_ONLY",
     "blocks_workflow": false,
     "job_elapsed_warning_minutes": {
-      "review": 75,
-      "article_image": 75
+      "review": 45,
+      "article_image": 45
     },
+    "review_target_minutes": 45,
+    "queue_wait_excluded_from_production_target": true,
     "repair_cycle_warning_minutes": 20,
     "system_error_recovery_warning_minutes": 5,
     "report_bottleneck_station": true,
@@ -833,6 +1431,7 @@
   },
   "compact_handoff": {
     "script": "scripts/wcb_handoff_check.py",
+    "station_context_gate": "scripts/wcb_station_context.py",
     "required_keys": [
       "job_id",
       "job_card",
@@ -849,14 +1448,18 @@
   },
   "thread_health": {
     "script": "scripts/wcb_thread_health.py",
-    "recommendation_only": true,
-    "status": "ROTATION_RECOMMENDED",
-    "auto_create_thread": false,
-    "auto_update_thread_id": false,
-    "auto_archive_thread": false,
+    "mode": "auto_rotate_idle_only",
+    "recommendation_only": false,
+    "status": "AUTO_ROTATION_REQUIRED",
+    "auto_create_thread": true,
+    "auto_update_thread_id": true,
+    "auto_archive_thread": true,
     "input_token_threshold": 100000,
     "age_days_threshold": 7,
     "system_error_recommends_rotation": true,
-    "rotation_requires_user_command": true
+    "rotation_requires_user_command": false,
+    "requires_idle_confirmation": true,
+    "missing_session_auto_rotation_allowed": false,
+    "audit_path": "jobs/Project Manager/Station Rotation/{timestamp}-{station}.json"
   }
 }

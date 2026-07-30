@@ -15,6 +15,9 @@ from typing import Any
 
 from PIL import Image
 
+from wcb_repair_brief import RepairBriefError, normalize_repair_row
+from wcb_repair_subset import active_prompts
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "config/wcb_factory.json"
@@ -134,6 +137,19 @@ def validate_inputs(
     return job_id, required, lanes
 
 
+def load_delta_manifest(repair_subset: dict[str, Any], workspace: Path) -> dict[str, Any]:
+    manifest_raw = str(repair_subset.get("manifest_path") or "")
+    if not manifest_raw:
+        raise ValueError("active repair subset manifest_path is missing")
+    manifest_path = Path(manifest_raw)
+    if not manifest_path.is_absolute():
+        manifest_path = workspace / manifest_path
+    manifest = load_json(manifest_path.resolve())
+    if manifest.get("active_prompt_subset_sha256") != repair_subset.get("subset_sha256"):
+        raise ValueError("delta-run-manifest subset checksum mismatch")
+    return manifest
+
+
 def stage_contract_file(
     workspace: Path,
     source_raw: str,
@@ -161,12 +177,29 @@ def prepare(
     contract: dict[str, Any],
 ) -> dict[str, Any]:
     job_id, required, lanes = validate_inputs(card, contract, config)
-    lane_root = workspace / "jobs/Image Producer/input" / job_id / "lanes"
+    processing_set, repair_subset = active_prompts(card, workspace)
+    repair_subset_sha = (
+        str(repair_subset["subset_sha256"])
+        if repair_subset is not None
+        else None
+    )
+    lane_root = workspace / "jobs/Image Producer/input" / job_id
+    if repair_subset_sha:
+        lane_root = lane_root / "repairs" / repair_subset_sha / "lanes"
+    else:
+        lane_root = lane_root / "lanes"
     report_dir = workspace / "jobs/Image Producer/Report" / job_id
+    delta_manifest = load_delta_manifest(repair_subset, workspace) if repair_subset else None
+    repair_briefs = (
+        delta_manifest.get("repair_briefs", {})
+        if isinstance(delta_manifest, dict)
+        else {}
+    )
+    repair_policy = config.get("repair_delta_brief_policy", {})
     expected_prompt_dirs = {
         lane: {
             prompt
-            for prompt in required
+            for prompt in processing_set
             if contract["owner_by_prompt"][prompt] == lane
         }
         for lane in lanes
@@ -191,7 +224,7 @@ def prepare(
     for lane in lanes:
         assigned = [
             prompt
-            for prompt in required
+            for prompt in processing_set
             if contract["owner_by_prompt"][prompt] == lane
         ]
         if not assigned:
@@ -231,6 +264,70 @@ def prepare(
                     reference["sha256"],
                     prompt_dir / "references" / f"{index:03d}-{source_name}",
                 ))
+            repair_input = None
+            if repair_subset is not None:
+                repair_item = repair_subset["items"][prompt]
+                rejected_source = Path(
+                    str(repair_item["rejected_image_path"])
+                )
+                rejected_name = rejected_source.name or f"{prompt}.png"
+                repair_input = stage_contract_file(
+                    workspace,
+                    str(repair_item["rejected_image_path"]),
+                    str(repair_item["rejected_image_sha256"]),
+                    prompt_dir / "repair" / f"rejected-{rejected_name}",
+                )
+                repair_brief = repair_briefs.get(prompt)
+                if not isinstance(repair_brief, dict):
+                    repair_brief = {}
+                if repair_policy.get(
+                    "defect_specific_required_for_agent02_delta",
+                    False,
+                ):
+                    try:
+                        repair_brief = normalize_repair_row(
+                            repair_brief,
+                            prompt=prompt,
+                            expected_image_path=str(
+                                repair_item["rejected_image_path"]
+                            ),
+                            expected_image_sha256=str(
+                                repair_item["rejected_image_sha256"]
+                            ),
+                            workspace=workspace,
+                        )
+                    except RepairBriefError as exc:
+                        raise ValueError(
+                            f"{prompt}: "
+                            f"DEFECT_SPECIFIC_REPAIR_BRIEF_REQUIRED: {exc}"
+                        ) from exc
+                delta_brief = str(repair_brief.get("delta_brief") or "").strip()
+                repair_input = {
+                    **repair_input,
+                    "repair_round": repair_item["repair_round"],
+                    "repair_brief": delta_brief,
+                    "defects": repair_brief.get("defects", []),
+                    "preserve_passed_elements": repair_brief.get(
+                        "preserve_passed_elements",
+                        [],
+                    ),
+                    "repair_scope": repair_brief.get("repair_scope"),
+                    "source_result_repair_brief": repair_brief,
+                }
+            broker_identity = dict(item.get("broker_identity", {}))
+            broker_source = str(broker_identity.get("asset_path") or "")
+            broker_staged = next(
+                (
+                    asset
+                    for asset in staged_assets
+                    if asset.get("source") == broker_source
+                ),
+                None,
+            )
+            if not broker_staged:
+                raise ValueError(
+                    f"{prompt}: staged broker identity asset is missing"
+                )
             packet_items[prompt] = {
                 "prompt": prompt,
                 "family": item["family"],
@@ -242,6 +339,12 @@ def prepare(
                 "cover_caption": item["cover_caption"],
                 "pii": item["pii"],
                 "logo_safe_zone": item["logo_safe_zone"],
+                "repair_round": (
+                    repair_subset["items"][prompt]["repair_round"]
+                    if repair_subset is not None
+                    else 0
+                ),
+                "repair_input": repair_input,
                 "prompt_file": staged_prompt,
                 "notes_file": staged_notes,
                 "assets": staged_assets,
@@ -250,6 +353,26 @@ def prepare(
                 "reference_role": item.get("reference_role"),
                 "reference_quality_target": item.get("reference_quality_target"),
                 "reference_status": item.get("reference_status"),
+                "reference_safe_zone_compatibility": item.get(
+                    "reference_safe_zone_compatibility"
+                ),
+                "reference_composition_adjustment": item.get(
+                    "reference_composition_adjustment"
+                ),
+                "reference_contract": item.get("reference_contract"),
+                "reference_contract_sha256": item.get(
+                    "reference_contract_sha256"
+                ),
+                "imagegen_reference_instruction": item.get(
+                    "imagegen_reference_instruction"
+                ),
+                "broker_identity": {
+                    **broker_identity,
+                    "staged_asset": broker_staged,
+                },
+                "broker_identity_instruction": item.get(
+                    "broker_identity_instruction"
+                ),
                 "imagegen_contract": {
                     "generation_tool": "imagegen",
                     "calls": 1,
@@ -260,12 +383,35 @@ def prepare(
                     "contact_sheet": False,
                     "other_composition_tools_allowed": False,
                     "exact_source_instruction": item["imagegen_exact_source_instruction"],
+                    "exact_reference_instruction": item[
+                        "imagegen_reference_instruction"
+                    ],
+                    "exact_broker_identity_instruction": item[
+                        "broker_identity_instruction"
+                    ],
                     "required_attached_asset_sha256s": [
                         asset["sha256"] for asset in staged_assets
                     ],
                     "required_attached_reference_sha256s": [
                         reference["sha256"] for reference in staged_references
                     ],
+                    "required_attached_broker_logo_sha256": broker_staged[
+                        "sha256"
+                    ],
+                    "required_attached_rejected_image_sha256": (
+                        repair_input["sha256"] if repair_input else None
+                    ),
+                    "defect_specific_repair_brief": (
+                        repair_input.get("repair_brief") if repair_input else None
+                    ),
+                    "repair_defects": (
+                        repair_input.get("defects") if repair_input else []
+                    ),
+                    "preserve_passed_elements": (
+                        repair_input.get("preserve_passed_elements")
+                        if repair_input
+                        else []
+                    ),
                 },
             }
         packet = {
@@ -275,6 +421,8 @@ def prepare(
             "lane": lane,
             "contract_sha256": contract["contract_sha256"],
             "assigned_prompts": assigned,
+            "run_mode": "DELTA_RUN" if repair_subset else "NORMAL_RUN",
+            "repair_subset_sha256": repair_subset_sha,
             "items": packet_items,
         }
         packet_path = lane_dir / "lane-packet.json"
@@ -296,10 +444,13 @@ def prepare(
         "created_at": now_iso(),
         "contract_sha256": contract["contract_sha256"],
         "required_set": required,
+        "processing_set": processing_set,
+        "run_mode": "DELTA_RUN" if repair_subset else "NORMAL_RUN",
+        "repair_subset_sha256": repair_subset_sha,
         "owner_by_prompt": contract["owner_by_prompt"],
         "lane_packets": lane_packets,
         "dispatches": dispatches,
-        "dispatch_policy": "event_only_once_per_non_empty_lane",
+        "dispatch_policy": "parallel_single_wave_once_per_non_empty_lane",
     }
     manifest_path = report_dir / "review-controller-manifest.json"
     atomic_json(manifest_path, manifest)
@@ -317,13 +468,30 @@ def collect(
     card: dict[str, Any],
     contract: dict[str, Any],
     accounting_path: Path,
+    prompts: list[str] | None = None,
 ) -> dict[str, Any]:
     job_id, required, _ = validate_inputs(card, contract, config)
+    processing_set, repair_subset = active_prompts(card, workspace)
+    selected = list(processing_set) if prompts is None else list(prompts)
+    if not selected or len(selected) != len(set(selected)):
+        raise ValueError("selected Prompt set must be non-empty and unique")
+    if not set(selected).issubset(set(processing_set)):
+        raise ValueError("selected Prompt set is outside active processing set")
+    streaming = set(selected) != set(processing_set)
+    if streaming and config.get("prompt_flow", {}).get(
+        "normal_run_producer_collect"
+    ) != "PER_PROMPT":
+        raise ValueError("PER_PROMPT_STREAMING is not enabled")
+    repair_subset_sha = (
+        str(repair_subset["subset_sha256"])
+        if repair_subset is not None
+        else None
+    )
     accounting_payload = load_json(accounting_path)
     accounting = accounting_payload.get("generation_accounting", accounting_payload)
     if not isinstance(accounting, dict):
         raise ValueError("generation accounting must be an object")
-    if set(accounting) != set(required):
+    if set(accounting) != set(selected):
         raise ValueError("generation accounting coverage mismatch")
 
     output_dir = workspace / "jobs/Image Producer/output" / job_id
@@ -359,7 +527,7 @@ def collect(
     )
     if not isinstance(repair_quota, dict):
         repair_quota = {}
-    for prompt in required:
+    for prompt in selected:
         entry = accounting[prompt]
         if not isinstance(entry, dict):
             raise ValueError(f"{prompt}: accounting entry must be an object")
@@ -383,6 +551,31 @@ def collect(
             raise ValueError(
                 f"{prompt}: attached_reference_sha256s must exactly match packet references"
             )
+        expected_broker_sha = str(
+            contract["items"][prompt]
+            .get("broker_identity", {})
+            .get("asset_sha256")
+            or ""
+        )
+        if entry.get("attached_broker_logo_sha256") != expected_broker_sha:
+            raise ValueError(
+                f"{prompt}: attached_broker_logo_sha256 mismatch"
+            )
+        if entry.get("reference_contract_sha256") != contract["items"][
+            prompt
+        ].get("reference_contract_sha256"):
+            raise ValueError(
+                f"{prompt}: reference_contract_sha256 mismatch"
+            )
+        expected_rejected_sha = (
+            str(repair_subset["items"][prompt]["rejected_image_sha256"])
+            if repair_subset is not None
+            else None
+        )
+        if entry.get("attached_rejected_image_sha256") != expected_rejected_sha:
+            raise ValueError(
+                f"{prompt}: attached_rejected_image_sha256 mismatch"
+            )
         if entry.get("owner_lane") != contract["owner_by_prompt"][prompt]:
             raise ValueError(f"{prompt}: owner lane mismatch")
         filename = contract["items"][prompt]["locked_filename"]
@@ -405,6 +598,19 @@ def collect(
             or ("DELTA_RUN" if generation_round else "NORMAL_RUN")
         )
         if entry_run_mode == "DELTA_RUN":
+            if repair_subset is None:
+                raise ValueError(
+                    f"{prompt}: DELTA_RUN accounting has no active Prompt subset"
+                )
+            if entry.get("repair_subset_sha256") != repair_subset_sha:
+                raise ValueError(
+                    f"{prompt}: repair_subset_sha256 mismatch"
+                )
+            expected_round = repair_subset["items"][prompt]["repair_round"]
+            if generation_round != expected_round:
+                raise ValueError(
+                    f"{prompt}: repair_round does not match active subset"
+                )
             authorized = (
                 repair_quota.get(prompt, {})
                 .get("repair_rounds_authorized", [])
@@ -414,11 +620,16 @@ def collect(
                     f"{prompt}: DELTA_RUN repair round {generation_round} "
                     "is not authorized by repair_quota_by_prompt"
                 )
-        elif generation_round != 0:
-            raise ValueError(
-                f"{prompt}: non-delta accounting cannot use repair round "
-                f"{generation_round}"
-            )
+        else:
+            if repair_subset is not None:
+                raise ValueError(
+                    f"{prompt}: active repair subset requires DELTA_RUN accounting"
+                )
+            if generation_round != 0:
+                raise ValueError(
+                    f"{prompt}: non-delta accounting cannot use repair round "
+                    f"{generation_round}"
+                )
         path = output_dir / filename
         if not path.is_file():
             raise ValueError(f"{prompt}: generated output missing")
@@ -450,22 +661,45 @@ def collect(
         "created_at": now_iso(),
         "contract_sha256": contract["contract_sha256"],
         "required_set": required,
+        "processing_set": selected,
+        "run_mode": "DELTA_RUN" if repair_subset else "NORMAL_RUN",
+        "repair_subset_sha256": repair_subset_sha,
         "owner_by_prompt": contract["owner_by_prompt"],
         "generation_accounting": normalized_accounting,
         "final_webp_filenames": {
             prompt: contract["items"][prompt]["final_webp_filename"]
-            for prompt in required
+            for prompt in selected
         },
         "files": files,
     }
-    production_path = report_dir / "production-manifest.json"
+    production_path = (
+        report_dir / "production-manifests" / f"{selected[0]}.json"
+        if streaming and len(selected) == 1
+        else report_dir / "production-manifest.json"
+    )
     atomic_json(production_path, production_manifest)
-    return {
+    result = {
         "status": "PASS",
         "job_id": job_id,
         "production_manifest": relative(production_path, workspace),
-        "done": required,
+        "done": selected,
     }
+    if streaming:
+        result["next_station"] = str(
+            config.get("prompt_flow", {}).get(
+                "postprocess_station", "POSTPROCESS_SCRIPT"
+            )
+        )
+        result["postprocess_dispatches"] = [
+            {
+                "prompt": prompt,
+                "source": files[prompt]["path"],
+                "source_sha256": files[prompt]["sha256"],
+                "production_manifest": relative(production_path, workspace),
+            }
+            for prompt in selected
+        ]
+    return result
 
 
 def main() -> int:
@@ -479,6 +713,7 @@ def main() -> int:
         subparser.add_argument("--config", default=str(DEFAULT_CONFIG))
         if command == "collect":
             subparser.add_argument("--generation-accounting", required=True)
+            subparser.add_argument("--prompts")
     args = parser.parse_args()
 
     workspace = Path(args.workspace).resolve()
@@ -494,6 +729,11 @@ def main() -> int:
             card,
             contract,
             Path(args.generation_accounting).resolve(),
+            (
+                [item.strip() for item in args.prompts.split(",") if item.strip()]
+                if args.prompts
+                else None
+            ),
         )
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
     return 0
